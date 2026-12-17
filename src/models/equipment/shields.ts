@@ -170,3 +170,39 @@ export function createShieldTower(): THREE.Group {
   shield.add(ball(0.07, 0.07, 0.05, 'steel', [0, -0.02, 0.1], 'metal', 8, 6));
   return shield;
 }
+
+// STARTING shield (lowest tier): battered round shield — dull wood
+// planks, rusted rim, dents, a crack and a rope repair. No crest.
+export function createShieldBattered(): THREE.Group {
+  const shield = new THREE.Group();
+  const backDisc = cylinder(0.345, 0.345, 0.03, 16, 'woodDark', [0, 0, 0.02], 'cloth');
+  backDisc.rotation.x = Math.PI / 2;
+  shield.add(backDisc);
+  const face = cylinder(0.325, 0.335, 0.035, 16, 'wood', [0, 0, 0.045], 'cloth');
+  face.rotation.x = Math.PI / 2;
+  shield.add(face);
+  const rim = torus(0.34, 0.02, 'rustBrown', [0, 0, 0.045], 'metal');
+  shield.add(rim);
+  // Plank seams, one plank replaced with paler wood.
+  [-0.2, -0.07, 0.07, 0.2].forEach((seamX) => {
+    shield.add(box(0.02, 0.58, 0.012, 'woodDark', [seamX, 0, 0.068], 'cloth'));
+  });
+  shield.add(box(0.12, 0.52, 0.014, 'thatch', [0.14, -0.02, 0.066], 'cloth'));
+  // Dented iron boss, off-center from a bad repair.
+  shield.add(ball(0.08, 0.08, 0.055, 'ironDark', [0.015, -0.01, 0.075], 'metal', 8, 6));
+  shield.add(ball(0.035, 0.03, 0.02, 'rustOrange', [0.05, 0.03, 0.105], 'matte', 6, 5));
+  // Crack running from the boss to the rim + rope lashing across it.
+  const crack = box(0.018, 0.3, 0.012, 'steelBlack', [-0.09, 0.16, 0.07], 'matte');
+  crack.rotation.z = 0.45;
+  shield.add(crack);
+  [-0.05, 0.02, 0.09].forEach((lashY) => {
+    const lashing = box(0.16, 0.025, 0.016, 'clothFaded', [-0.1, 0.16 + lashY, 0.074], 'cloth');
+    lashing.rotation.z = -0.45;
+    shield.add(lashing);
+  });
+  [[-0.22, -0.15], [0.24, 0.18], [0.1, -0.26]].forEach(([dentX, dentY]) => {
+    shield.add(ball(0.045, 0.035, 0.014, 'woodDark', [dentX, dentY, 0.066], 'cloth', 6, 5));
+  });
+  shield.add(box(0.05, 0.3, 0.04, 'leatherDark', [0, 0, -0.02], 'cloth'));
+  return shield;
+}

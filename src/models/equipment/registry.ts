@@ -1,8 +1,8 @@
 import type * as THREE from 'three';
-import { createArmorDarksteel, createArmorLeather, createArmorPlate } from './armors';
+import { createArmorDarksteel, createArmorLeather, createArmorPlate, createArmorRoninWorn } from './armors';
 import { createCapeTattered } from './capes';
 import { createHelmetCap, createHelmetHorned } from './helmets';
-import { createShieldRound, createShieldTower, createShieldWood } from './shields';
+import { createShieldBattered, createShieldRound, createShieldTower, createShieldWood } from './shields';
 import {
   createArmorGrovewarden,
   createCapeWidow,
@@ -10,6 +10,7 @@ import {
   createShieldStag,
 } from './legendary';
 import {
+  createKatanaPlain,
   createKatanaChipped,
   createKatanaRootfang,
   createSwordLanternOath,
@@ -24,6 +25,10 @@ import {
 export type EquipmentModelFactory = () => THREE.Group;
 
 export const EQUIPMENT_MODELS: Record<string, EquipmentModelFactory> = {
+  // Starting set (lowest tier)
+  'katana-plain': createKatanaPlain,
+  'shield-battered': createShieldBattered,
+  'armor-ronin-worn': createArmorRoninWorn,
   'katana-chipped': createKatanaChipped,
   'katana-ember': createKatanaEmber,
   'sword-rusty': createSwordRusty,

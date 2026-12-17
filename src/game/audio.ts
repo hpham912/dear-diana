@@ -110,7 +110,49 @@ export function createAudioManager(): AudioManager {
     gain.gain.exponentialRampToValueAtTime(0.001, now + definition.durationSeconds);
     gain.connect(sfxGain);
 
-    if (definition.recipe === 'noise-sweep') {
+    if (definition.recipe === 'slash-tear') {
+      // Blade through flesh: fast downward noise tear, a wetter
+      // lowpassed rip underneath, and a soft body thump. Deliberately
+      // no pitched/metallic partials — that ring is sword-vs-sword.
+      const tearSource = context.createBufferSource();
+      tearSource.buffer = noiseBuffer;
+      const tearFilter = context.createBiquadFilter();
+      tearFilter.type = 'bandpass';
+      tearFilter.Q.value = 0.9;
+      tearFilter.frequency.setValueAtTime(definition.frequency * pitchScale, now);
+      tearFilter.frequency.exponentialRampToValueAtTime(
+        Math.max(60, (definition.frequencyEnd ?? 240) * pitchScale),
+        now + definition.durationSeconds,
+      );
+      tearSource.connect(tearFilter).connect(gain);
+      tearSource.start(now);
+      tearSource.stop(now + definition.durationSeconds + 0.05);
+
+      const wetSource = context.createBufferSource();
+      wetSource.buffer = noiseBuffer;
+      wetSource.playbackRate.value = 0.55;
+      const wetFilter = context.createBiquadFilter();
+      wetFilter.type = 'lowpass';
+      wetFilter.frequency.setValueAtTime(900 * pitchScale, now);
+      wetFilter.frequency.exponentialRampToValueAtTime(180, now + definition.durationSeconds);
+      const wetGain = context.createGain();
+      wetGain.gain.setValueAtTime(definition.gain * gainScale * 0.65, now);
+      wetGain.gain.exponentialRampToValueAtTime(0.001, now + definition.durationSeconds);
+      wetSource.connect(wetFilter).connect(wetGain).connect(sfxGain);
+      wetSource.start(now + 0.015);
+      wetSource.stop(now + definition.durationSeconds + 0.05);
+
+      const bodyOscillator = context.createOscillator();
+      bodyOscillator.type = 'sine';
+      bodyOscillator.frequency.setValueAtTime(150 * pitchScale, now);
+      bodyOscillator.frequency.exponentialRampToValueAtTime(58, now + definition.durationSeconds);
+      const bodyGain = context.createGain();
+      bodyGain.gain.setValueAtTime(definition.gain * gainScale * 0.55, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + definition.durationSeconds);
+      bodyOscillator.connect(bodyGain).connect(sfxGain);
+      bodyOscillator.start(now);
+      bodyOscillator.stop(now + definition.durationSeconds + 0.05);
+    } else if (definition.recipe === 'noise-sweep') {
       const source = context.createBufferSource();
       source.buffer = noiseBuffer;
       const filter = context.createBiquadFilter();

@@ -53,13 +53,20 @@ export function createVillageHouse(options: VillageHouseOptions = {}): THREE.Gro
   [-width / 3.1, width / 3.1].forEach((windowX) => {
     const windowPane = new THREE.Mesh(
       new THREE.BoxGeometry(0.72, 0.72, 0.05),
-      emissiveMaterial('lanternGreenDeep', 1.05),
+      emissiveMaterial('windowGlow', 1.5),
     );
     windowPane.position.set(windowX, 1.55, depth / 2 + 0.03);
     house.add(windowPane);
     house.add(box(0.06, 0.76, 0.07, 'woodDark', [windowX, 1.55, depth / 2 + 0.04]));
     house.add(box(0.76, 0.06, 0.07, 'woodDark', [windowX, 1.55, depth / 2 + 0.04]));
+    const windowGlowSprite = createGlowSprite(PALETTE.firelightAmber, 1.15, 0.34);
+    windowGlowSprite.position.set(windowX, 1.55, depth / 2 + 0.22);
+    house.add(windowGlowSprite);
   });
+  // Warm hearth-light spilling from the front of the house.
+  const hearthPool = createLightPool(PALETTE.firelightDeep, 2.3, 0.2);
+  hearthPool.position.set(0, 0.045, depth / 2 + 0.85);
+  house.add(hearthPool);
 
   // Steep thatched roof: two sloped slabs + ridge beam + gable ends.
   const roofBaseY = 0.35 + wallHeight;
@@ -134,8 +141,11 @@ export function createToriiGate(spanMeters = 5.2, heightMeters = 3.6): THREE.Gro
   return gate;
 }
 
-// Stone lantern (toro): base, pillar, GREEN spirit-flame fire box
-// (concept signature), cap, jewel, glow sprite + ground light pool.
+// Stone lantern (toro): base, pillar, WARM firelight fire box, cap,
+// jewel, glow sprite + ground light pool. Green is corruption only —
+// these burn amber in a living village (intro: they turn green the
+// night Diana is taken, then back). Named parts let the intro
+// cinematic recolor flame/glow/pool together.
 export function createStoneLantern(): THREE.Group {
   const lantern = new THREE.Group();
   lantern.add(box(0.58, 0.18, 0.58, 'wetStoneDark', [0, 0.09, 0]));
@@ -143,10 +153,10 @@ export function createStoneLantern(): THREE.Group {
   lantern.add(box(0.52, 0.13, 0.52, 'wetStone', [0, 0.89, 0])); // middle platform
   const fireBox = new THREE.Mesh(
     new THREE.BoxGeometry(0.36, 0.36, 0.36),
-    emissiveMaterial('lanternGreen', 2.1),
+    emissiveMaterial('firelightAmber', 2.2),
   );
   fireBox.position.set(0, 1.14, 0);
-  fireBox.name = 'torch-flame'; // engine flickers named flames
+  fireBox.name = 'lantern-flame'; // flicker + intro recolor
   lantern.add(fireBox);
   // Stone frame corners + lattice bars around the fire box.
   [-0.2, 0.2].forEach((cornerX) => {
@@ -161,10 +171,13 @@ export function createStoneLantern(): THREE.Group {
   lantern.add(cap);
   lantern.add(ball(0.2, 0.06, 0.2, 'mossBright', [0.1, 1.62, 0.08], 'matte', 7, 5)); // moss on cap
   lantern.add(ball(0.09, 0.13, 0.09, 'mossStone', [0, 1.76, 0]));
-  const glow = createGlowSprite(PALETTE.lanternGreen, 1.55, 0.42);
+  const glow = createGlowSprite(PALETTE.firelightAmber, 1.7, 0.46);
   glow.position.set(0, 1.14, 0);
+  glow.name = 'lantern-glow';
   lantern.add(glow);
-  lantern.add(createLightPool(PALETTE.lanternGreenDeep, 1.7, 0.2));
+  const pool = createLightPool(PALETTE.firelightDeep, 1.9, 0.26);
+  pool.name = 'lantern-pool';
+  lantern.add(pool);
   return lantern;
 }
 
@@ -197,6 +210,9 @@ export function createMarketStall(): THREE.Group {
   hanging.position.set(-1.15, 1.72, 0.55);
   hanging.name = 'torch-flame';
   stall.add(hanging);
+  const stallGlow = createGlowSprite(PALETTE.firelightAmber, 1.05, 0.38);
+  stallGlow.position.copy(hanging.position);
+  stall.add(stallGlow);
   return stall;
 }
 
@@ -284,9 +300,13 @@ export function createOldBridge(lengthMeters = 6.4, widthMeters = 4.2): THREE.Gr
     // End posts with hanging lanterns.
     [-halfLength - 0.15, halfLength + 0.15].forEach((postZ) => {
       bridge.add(box(0.24, 1.5, 0.24, 'stoneDark', [railX, 0.75, postZ]));
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.26), emissiveMaterial('lanternGreen', 1.9));
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.26), emissiveMaterial('firelightAmber', 2.0));
       lamp.position.set(railX, 1.62, postZ);
-      lamp.name = 'torch-flame';
+      lamp.name = 'lantern-flame';
+      const lampGlow = createGlowSprite(PALETTE.firelightAmber, 1.25, 0.4);
+      lampGlow.position.set(railX, 1.62, postZ);
+      lampGlow.name = 'lantern-glow';
+      bridge.add(lampGlow);
       bridge.add(lamp);
       const lampCap = cone(0.3, 0.2, 4, 'stoneDark', [railX, 1.86, postZ]);
       lampCap.rotation.y = Math.PI / 4;

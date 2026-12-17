@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { itemById } from './data/items';
+import { itemById, STARTING_GEAR } from './data/items';
 import type { AttributeId } from './data/attributes';
 import {
   createGameEngine,
@@ -9,6 +9,8 @@ import {
 import type { MinimapState } from './game/minimap';
 import type { ActId, EquipmentSlot } from './game/types';
 import { Hud } from './ui/Hud';
+import { RotateDeviceOverlay } from './ui/RotateDeviceOverlay';
+import { IntroOverlay } from './ui/IntroOverlay';
 
 // React shell: mounts the Three.js canvas and overlays the HUD.
 // Game state that React needs (act, equipped items) lives here; the engine
@@ -19,12 +21,8 @@ export default function App() {
   const [currentAct, setCurrentAct] = useState<ActId>('act1-forest');
   const [engineState, setEngineState] = useState<EngineStateSnapshot | null>(null);
   const [minimapState, setMinimapState] = useState<MinimapState | null>(null);
-  const [equippedItemIds, setEquippedItemIds] = useState<Partial<Record<EquipmentSlot, string>>>({
-    rightHand: 'katana-chipped',
-    leftHand: 'shield-round',
-    chest: 'armor-darksteel',
-    back: 'cape-tattered',
-  });
+  const [equippedItemIds, setEquippedItemIds] =
+    useState<Partial<Record<EquipmentSlot, string>>>(STARTING_GEAR);
 
   useEffect(() => {
     if (!containerRef.current) {
@@ -85,8 +83,9 @@ export default function App() {
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-black">
+    <div className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-black">
       <div ref={containerRef} className="absolute inset-0" />
+      {!engineState?.intro && (
       <Hud
         currentAct={currentAct}
         equippedItemIds={equippedItemIds}
@@ -109,6 +108,14 @@ export default function App() {
         onRespawn={() => engineRef.current?.respawn()}
         onSetPaused={(paused) => engineRef.current?.setPaused(paused)}
       />
+      )}
+      {engineState?.intro && (
+        <IntroOverlay
+          intro={engineState.intro}
+          onSkip={() => engineRef.current?.skipIntro()}
+        />
+      )}
+      <RotateDeviceOverlay />
     </div>
   );
 }

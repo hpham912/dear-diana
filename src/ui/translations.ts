@@ -71,4 +71,33 @@ export const COPY = {
   equippedLabel: 'Equipped',
   sliceCompleteTitle: 'Act 1 Slice Complete',
   respawnButton: 'Rise again',
+  rotateTitle: 'Turn your phone sideways',
+  rotateBody: 'Dear Diana is played in landscape, so the valley and the road ahead stay in view.',
+  rotateBodyVi: 'Hãy xoay ngang điện thoại để chơi Dear Diana.',
+  rotateButton: 'Play in landscape',
+  // Intro cinematic — wife narration (locked opening script + backstory).
+  introSkip: 'Skip',
+  introTitle: 'DEAR DIANA',
+  introScenes: [
+    {
+      en: 'Before he was a father, Renjiro was the best warrior of the army — the blade every soldier prayed would stand beside them.',
+      vi: 'Trước khi là một người cha, Renjiro là chiến binh giỏi nhất của quân đội — lưỡi kiếm mà mọi binh sĩ cầu mong được đứng bên cạnh.',
+    },
+    {
+      en: 'He laid that sword down. He married me, and settled in Emberfall, our mountain home. Diana could always see the dead — the village called it a gift. The Pale Warlord called it a key.',
+      vi: 'Chàng buông kiếm xuống. Chàng cưới ta, và định cư ở Emberfall, ngôi nhà trên núi của chúng ta. Diana luôn nhìn thấy người chết — dân làng gọi đó là món quà. Ma Vương Bạc gọi đó là chiếc chìa khóa.',
+    },
+    {
+      en: 'On the night the lanterns burned green, he sent his captains to collect her. She reached back — “Father!” I tried to hold the door... and my spirit was trapped on the other side.',
+      vi: 'Đêm đèn lồng cháy xanh, hắn sai các đội trưởng đến bắt con bé. Con bé với tay lại — “Cha ơi!” Ta đã cố giữ cánh cửa... và linh hồn ta bị kẹt lại phía bên kia.',
+    },
+    {
+      en: 'My body still lies in the village, sleeping, waiting. Elder Matsu tends me. Renjiro holds a hand that cannot hold him back.',
+      vi: 'Thân xác ta vẫn nằm trong làng, ngủ yên, chờ đợi. Trưởng lão Matsu chăm sóc ta. Renjiro nắm một bàn tay không thể nắm lại tay chàng.',
+    },
+    {
+      en: 'Renjiro buried his sword to raise her in peace. Now he digs it up again. Five lieutenants. Five ranks of an army of the dead. He will climb them all... to bring us both home.',
+      vi: 'Renjiro chôn kiếm để nuôi con trong bình yên. Giờ chàng đào kiếm lên lần nữa. Năm phó tướng. Năm cấp bậc của đội quân người chết. Chàng sẽ vượt qua tất cả... để đưa cả hai mẹ con ta về nhà.',
+    },
+  ],
 } as const;

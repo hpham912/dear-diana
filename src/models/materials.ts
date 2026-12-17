@@ -52,7 +52,7 @@ export const PALETTE = {
   forestGreen: 0x29402a,
   forestGreenSickly: 0x3d5638,
   pineGreen: 0x1e3a26,
-  pineGreenLight: 0x2c5233,
+  pineGreenLight: 0x24452b,
   // Village / slice world
   thatchDark: 0x3a2d1e,
   thatch: 0x4c3b26,
@@ -66,6 +66,10 @@ export const PALETTE = {
   waterPale: 0x1d3a40,
   mossStone: 0x46523f,
   windowGlow: 0xffb45e,
+  // Village firelight: hearths, lanterns, windows, torches. Warm only.
+  firelightAmber: 0xffa63d,
+  firelightDeep: 0xd96a26,
+  firelightPale: 0xffd9a0,
   // Accents
   emberOrange: 0xd96a26,
   emberGlow: 0xff9a3c,
@@ -75,17 +79,19 @@ export const PALETTE = {
   capeRedDark: 0x3d1a1e,
   goldDull: 0x8a6f35,
   goldBright: 0xb08d3e,
-  // Atmosphere / environment detail (concept: green lantern glow,
-  // wet blue-grey stone, dense emerald vegetation, dark backdrop)
-  lanternGreen: 0x3fe08a,
-  lanternGreenDeep: 0x1d9e5f,
-  bambooGreen: 0x2e6b3e,
-  bambooPale: 0x3d7346,
+  // Atmosphere / environment detail. GREEN GLOW = CORRUPTION ONLY
+  // (wolves/Kiba cracks, spirits, the night the lanterns burned green).
+  // Village light is warm firelight above — never use these for lanterns,
+  // windows or torches in a living place.
+  corruptionGreen: 0x3fe08a,
+  corruptionGreenDeep: 0x1d9e5f,
+  bambooGreen: 0x245434,
+  bambooPale: 0x2e5c38,
   bambooDark: 0x1c4529,
-  grassGreen: 0x2c5230,
-  grassPale: 0x3a5f34,
-  fernGreen: 0x1f4a2c,
-  mossBright: 0x4a7a3a,
+  grassGreen: 0x244226,
+  grassPale: 0x2f4f2c,
+  fernGreen: 0x1a3d24,
+  mossBright: 0x3d6631,
   wetStone: 0x2a323b,
   wetStoneDark: 0x22282e,
   bannerGreen: 0x1e4632,
@@ -93,7 +99,10 @@ export const PALETTE = {
   mountainFar: 0x1c2a30,
   mountainNear: 0x16241f,
   pagodaSilhouette: 0x14201c,
-  mushroomGlow: 0x53e6a8,
+  mushroomGlow: 0x53e6a8, // corruption flora
+  rustBrown: 0x54301d,
+  rustOrange: 0x6e3d20,
+  clothFaded: 0x5a5348,
   bonePale: 0x9a927e,
 } as const;
 

@@ -4,6 +4,8 @@
 // Pure logic, no Three.js — engine owns state/input/effects, combat
 // owns applying enemy poise + spark effects, tests cover the rules.
 
+import type { WeaponKind } from '../data/enemies';
+
 export const DEFENSE = {
   // Tap block within this long before impact = deflect.
   deflectWindowSeconds: 0.18,
@@ -45,6 +47,9 @@ export interface IncomingHit {
   amount: number;
   perilous: boolean;
   deflectable: boolean;
+  // Physical source for impact audio: metal clank is reserved for
+  // 'metal-blade' meeting the hero's katana/shield (block/deflect).
+  weaponKind: WeaponKind;
   sourceName: string;
   attackerAgentId: number | null;
   attackerIsBoss: boolean;

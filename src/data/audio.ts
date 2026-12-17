@@ -3,12 +3,14 @@
 // renders them. Ambient beds per zone + adaptive soundtrack layers
 // (exploration / combat / boss / town / narration underscore).
 
+import type { WeaponKind } from './enemies';
+
 export type SfxId =
   | 'sword-light'
   | 'sword-heavy'
   | 'sword-charge'
   | 'impact-flesh'
-  | 'impact-armor'
+  | 'impact-flesh-heavy'
   | 'poise-break'
   | 'guard-break'
   | 'execution'
@@ -33,6 +35,8 @@ export type SfxId =
   | 'potion'
   | 'quest-complete'
   | 'deflect-clang'
+  | 'deflect-thud'
+  | 'block-clank'
   | 'block-thud'
   | 'dodge-whoosh'
   | 'perilous-warning'
@@ -41,7 +45,7 @@ export type SfxId =
 export interface SfxDefinition {
   id: SfxId;
   // Synth recipe family rendered by game/audio.ts.
-  recipe: 'noise-sweep' | 'tone' | 'cluster' | 'thump' | 'chime' | 'growl';
+  recipe: 'noise-sweep' | 'slash-tear' | 'tone' | 'cluster' | 'thump' | 'chime' | 'growl';
   // Base frequency / sweep start.
   frequency: number;
   frequencyEnd?: number;
@@ -52,14 +56,19 @@ export interface SfxDefinition {
 }
 
 export const SFX: SfxDefinition[] = [
-  { id: 'sword-light', recipe: 'noise-sweep', frequency: 2400, frequencyEnd: 700, durationSeconds: 0.16, gain: 0.25, variation: 0.15 },
-  { id: 'sword-heavy', recipe: 'noise-sweep', frequency: 1600, frequencyEnd: 320, durationSeconds: 0.34, gain: 0.4, variation: 0.1 },
+  // Misses are air only: a whoosh, no contact sound at all.
+  { id: 'sword-light', recipe: 'noise-sweep', frequency: 2400, frequencyEnd: 700, durationSeconds: 0.16, gain: 0.22, variation: 0.15 },
+  { id: 'sword-heavy', recipe: 'noise-sweep', frequency: 1600, frequencyEnd: 320, durationSeconds: 0.34, gain: 0.36, variation: 0.1 },
   { id: 'sword-charge', recipe: 'tone', frequency: 180, frequencyEnd: 520, durationSeconds: 0.9, gain: 0.12, variation: 0 },
-  { id: 'impact-flesh', recipe: 'thump', frequency: 140, frequencyEnd: 60, durationSeconds: 0.14, gain: 0.45, variation: 0.2 },
-  { id: 'impact-armor', recipe: 'cluster', frequency: 1250, durationSeconds: 0.18, gain: 0.3, variation: 0.2 },
-  { id: 'poise-break', recipe: 'cluster', frequency: 2100, durationSeconds: 0.3, gain: 0.4, variation: 0.1 },
-  { id: 'guard-break', recipe: 'cluster', frequency: 900, durationSeconds: 0.42, gain: 0.5, variation: 0.08 },
-  { id: 'execution', recipe: 'noise-sweep', frequency: 3000, frequencyEnd: 240, durationSeconds: 0.4, gain: 0.5, variation: 0.06 },
+  // Blade into monster flesh: wet slash/tear + body thump. NEVER
+  // metallic — metal is sword-vs-sword only (Hoang's rule).
+  { id: 'impact-flesh', recipe: 'slash-tear', frequency: 2100, frequencyEnd: 260, durationSeconds: 0.22, gain: 0.52, variation: 0.18 },
+  { id: 'impact-flesh-heavy', recipe: 'slash-tear', frequency: 1500, frequencyEnd: 150, durationSeconds: 0.36, gain: 0.68, variation: 0.12 },
+  // Poise/guard breaks are body/posture events, not blade contact:
+  // dull thumps, no ring.
+  { id: 'poise-break', recipe: 'thump', frequency: 210, frequencyEnd: 75, durationSeconds: 0.3, gain: 0.42, variation: 0.1 },
+  { id: 'guard-break', recipe: 'thump', frequency: 160, frequencyEnd: 55, durationSeconds: 0.42, gain: 0.52, variation: 0.08 },
+  { id: 'execution', recipe: 'slash-tear', frequency: 2600, frequencyEnd: 180, durationSeconds: 0.42, gain: 0.55, variation: 0.06 },
   { id: 'finisher-sting', recipe: 'chime', frequency: 196, durationSeconds: 1.6, gain: 0.45, variation: 0 },
   { id: 'loot-common', recipe: 'chime', frequency: 880, durationSeconds: 0.25, gain: 0.18, variation: 0.05 },
   { id: 'loot-magic', recipe: 'chime', frequency: 1175, durationSeconds: 0.4, gain: 0.22, variation: 0.05 },
@@ -84,10 +93,16 @@ export const SFX: SfxDefinition[] = [
   // metallic ring, long decay; engine ducks music/ambience under it
   // and raises pitch on chain deflects. Block is deliberately dull.
   { id: 'deflect-clang', recipe: 'cluster', frequency: 2650, durationSeconds: 1.15, gain: 1.0, variation: 0.02 },
+  // Deflecting claws/teeth/club/root/spirit: blade meets flesh/wood,
+  // so a dull scrape-thud — no metallic ring.
+  { id: 'deflect-thud', recipe: 'thump', frequency: 240, frequencyEnd: 85, durationSeconds: 0.2, gain: 0.42, variation: 0.1 },
+  // Blocking an actual enemy blade: short clink/clank, quieter and
+  // shorter than a deflect. Blocking anything else: dull thud.
+  { id: 'block-clank', recipe: 'cluster', frequency: 1900, durationSeconds: 0.28, gain: 0.34, variation: 0.08 },
   { id: 'block-thud', recipe: 'thump', frequency: 150, frequencyEnd: 70, durationSeconds: 0.13, gain: 0.22, variation: 0.12 },
   { id: 'dodge-whoosh', recipe: 'noise-sweep', frequency: 900, frequencyEnd: 260, durationSeconds: 0.22, gain: 0.2, variation: 0.15 },
   { id: 'perilous-warning', recipe: 'tone', frequency: 1180, frequencyEnd: 1180, durationSeconds: 0.34, gain: 0.34, variation: 0 },
-  { id: 'posture-break', recipe: 'cluster', frequency: 700, durationSeconds: 0.6, gain: 0.55, variation: 0.05 },
+  { id: 'posture-break', recipe: 'thump', frequency: 130, frequencyEnd: 48, durationSeconds: 0.55, gain: 0.55, variation: 0.05 },
 ];
 
 export function sfxById(sfxId: SfxId): SfxDefinition {
@@ -292,3 +307,38 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   ambientVolume: 0.8,
   muted: false,
 };
+
+
+// --- Combat impact audio rule (Hoang) -------------------------------
+// Metallic clink/clank ONLY when a metal blade meets the hero's
+// katana/shield in a block/deflect/parry. A slash into monster
+// flesh is a slash/tear; a miss is only the swing whoosh (the
+// sword-light/sword-heavy noise sweeps above).
+export type CombatContact =
+  | 'miss'
+  | 'flesh-light'
+  | 'flesh-heavy'
+  | 'deflect'
+  | 'block';
+
+export function combatContactSfx(
+  contact: CombatContact,
+  weaponKind: WeaponKind = 'natural',
+): SfxId {
+  switch (contact) {
+    case 'miss':
+      return 'sword-light';
+    case 'flesh-light':
+      return 'impact-flesh';
+    case 'flesh-heavy':
+      return 'impact-flesh-heavy';
+    case 'deflect':
+      return weaponKind === 'metal-blade' ? 'deflect-clang' : 'deflect-thud';
+    case 'block':
+      return weaponKind === 'metal-blade' ? 'block-clank' : 'block-thud';
+  }
+}
+
+export function isMetallicSfx(sfxId: SfxId): boolean {
+  return sfxId === 'deflect-clang' || sfxId === 'block-clank';
+}

@@ -19,7 +19,41 @@ export interface ItemDefinition {
   description: string;
 }
 
+// STARTING SET — lowest tier in every slot (poor ronin). Renjiro
+// begins in worn/chipped/rusty gear; anything better is loot/vendor.
+export const STARTING_GEAR: Partial<Record<EquipmentSlot, string>> = {
+  rightHand: 'katana-plain',
+  leftHand: 'shield-battered',
+  chest: 'armor-ronin-worn',
+  back: 'cape-tattered',
+};
+
 export const ITEMS: ItemDefinition[] = [
+  // Starting gear (lowest tier)
+  {
+    id: 'katana-plain',
+    name: 'Plain Katana',
+    slot: 'rightHand',
+    modelKey: 'katana-plain',
+    stats: { damage: 4 },
+    description: 'Dull iron, chipped edge, faded wrap. The sword he buried.',
+  },
+  {
+    id: 'shield-battered',
+    name: 'Battered Shield',
+    slot: 'leftHand',
+    modelKey: 'shield-battered',
+    stats: { defense: 1, blockChance: 0.12 },
+    description: 'Cracked planks, rusted rim, rope holding it together.',
+  },
+  {
+    id: 'armor-ronin-worn',
+    name: 'Worn Ronin Armor',
+    slot: 'chest',
+    modelKey: 'armor-ronin-worn',
+    stats: { defense: 2 },
+    description: 'Rusty breastplate, frayed lamellar. A poor ronin\'s armor.',
+  },
   // Weapons (right hand)
   {
     id: 'katana-chipped',
@@ -135,7 +169,7 @@ export const ITEMS: ItemDefinition[] = [
     slot: 'back',
     modelKey: 'cape-tattered',
     stats: { defense: 1 },
-    description: 'Dark cloth, emerald lining, torn by the road home.',
+    description: 'Dark cloth, faded lining, torn by the road home.',
   },
   // Legendaries — fixed items with special effects (see data/loot.ts).
   // They equip through the same attach-point flow as everything else.

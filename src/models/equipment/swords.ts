@@ -96,6 +96,19 @@ function createKatana(style: KatanaStyle): THREE.Group {
   return katana;
 }
 
+// STARTING weapon (lowest tier): plain katana — dull iron blade,
+// chipped edge, faded cloth wrap, no tassel, no gold.
+export function createKatanaPlain(): THREE.Group {
+  return createKatana({
+    bladeKey: 'iron',
+    edgeKey: 'ironLight',
+    wrapKey: 'clothFaded',
+    accentKey: 'leatherDark',
+    emberFuller: false,
+    chipped: true,
+  });
+}
+
 export function createKatanaChipped(): THREE.Group {
   return createKatana({
     bladeKey: 'steel',

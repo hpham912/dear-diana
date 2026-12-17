@@ -261,9 +261,22 @@ level ~12 at Elderroot, which is what the boss table assumes.
 
 ## 9. Story — a father searching for his daughter
 
-**The father: Renjiro** — Japanese mother, European father; a ronin who
-carried a European shield and a Japanese katana in two different wars and
-swore off both. **The wife — alive, in a coma:** the night Diana was
+**The father: Renjiro** — Japanese mother, European father. **Backstory
+(locked):** he was **the best warrior of the force/army** — a legendary
+blade other soldiers prayed to stand beside. He **left the army**, laid
+his sword down, **married**, and **settled in the mountain village of
+Emberfall** to raise Diana in peace. That is why he starts in worn,
+rusty, lowest-tier gear: the legend is buried with the sword. Veterans
+and older villagers recognize him and reference his past in dialogue
+(Elder Matsu, blacksmith Genji who served with his unit, innkeeper
+Sayo repeating old soldiers' stories); younger enemies learn it the
+hard way. The intro cinematic shows it as flash scenes: legendary
+warrior → lays sword down → wedding/mountain home → Diana → Diana
+captured (captains/wolves drag her, reaching back calling "Father!",
+lanterns burn green) → wife in coma (bed inside the house, Matsu
+tending, Renjiro kneeling holding her hand, her spirit faint beside
+the bed) → Renjiro digs up the sword and walks out the torii into fog,
+DEAR DIANA title, gameplay. Wife narration subtitles EN/VI, skippable. **The wife — alive, in a coma:** the night Diana was
 taken, Renjiro's wife tried to hold the door against the dead and fell
 into a sleep no healer can break. Her body lies in Emberfall Village,
 tended by Elder Matsu; her **spirit is trapped beyond the Spirit Gate**,
@@ -289,7 +302,7 @@ leaking power, and each one knows a piece of where she was taken.
 
 ### Act 1 story beats
 
-- **Opening:** Renjiro returns to Emberfall Village after a season away.
+- **Opening (intro cinematic, skippable):** backstory flash scenes above, then Renjiro in Emberfall Village.
   The hearth is cold, Diana's red ribbon on the floor, wolf tracks that
   walk like men — and his wife lying unresponsive in Elder Matsu's care,
   breathing but unreachable, her spirit trapped beyond the Gate. The elder

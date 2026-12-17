@@ -26,6 +26,7 @@ import { advanceQuest } from '../data/quests';
 import { COPY } from '../ui/translations';
 import { act2Crypt } from '../acts/act2-crypt/scene';
 import { createAtmosphere, type Atmosphere } from './atmosphere';
+import { createIntroCinematic, type IntroCinematic } from './intro';
 import {
   allocateAttribute as allocateAttributePoint,
   createProgression,
@@ -67,9 +68,9 @@ import {
   type ComboInput,
 } from '../data/combos';
 import { createAudioManager } from './audio';
-import type { AudioSettings } from '../data/audio';
+import { combatContactSfx, type AudioSettings } from '../data/audio';
 import { healthFraction, poiseFraction, type Agent } from './ai';
-import { itemById, type ItemDefinition } from '../data/items';
+import { itemById, STARTING_GEAR, type ItemDefinition } from '../data/items';
 import {
   gearTotalsFromItems,
   rollLoot,
@@ -122,7 +123,30 @@ const ACT_SCENES: Record<ActId, ActSceneConfig> = {
   'act2-crypt': act2Crypt,
 };
 
-const CAMERA_OFFSET = new THREE.Vector3(8, 9.5, 8); // Diablo-style angle, hero readable on phone
+// Landscape-first Diablo framing (Hoang phone feedback, 2026-12-17):
+// the old (8, 9.5, 8) offset made the hero huge and hid the village.
+// This offset is ~60% farther away at the same isometric angle, so the
+// hero reads smaller and the road, houses, packs and boss arena fit.
+const CAMERA_OFFSET = new THREE.Vector3(12.8, 15.2, 12.8);
+const CAMERA_FOV_LANDSCAPE = 44;
+const CAMERA_FOV_PORTRAIT = 52;
+
+// Narrow/portrait frames get extra distance + FOV so surroundings are
+// not cropped away before the rotate-device prompt is obeyed. Wide
+// landscape phones use the tuned base framing unchanged.
+function cameraDistanceScaleForAspect(aspect: number): number {
+  if (aspect >= 1.6) return 1;
+  if (aspect <= 0.6) return 1.3;
+  const blend = (aspect - 0.6) / 1.0;
+  return 1.3 - blend * 0.3;
+}
+
+function cameraFovForAspect(aspect: number): number {
+  if (aspect >= 1.35) return CAMERA_FOV_LANDSCAPE;
+  if (aspect <= 0.75) return CAMERA_FOV_PORTRAIT;
+  const blend = (aspect - 0.75) / 0.6;
+  return CAMERA_FOV_PORTRAIT + blend * (CAMERA_FOV_LANDSCAPE - CAMERA_FOV_PORTRAIT);
+}
 const HERO_SPEED = 4.2;
 const WORLD_BOUND = 13;
 
@@ -184,6 +208,12 @@ export interface EngineStateSnapshot {
   // Act 1 slice: objective stage, NPC dialogue, interact prompt.
   sliceStage: SliceStage;
   interactNpcName: string | null;
+  // Intro cinematic overlay state (null when gameplay is running).
+  intro: {
+    sceneIndex: number;
+    fadeOpacity: number;
+    titleOpacity: number;
+  } | null;
   dialogue: {
     npcId: string;
     npcName: string;
@@ -251,6 +281,9 @@ export interface GameEngine {
   respawn(): void;
   // Menu/pause: freezes simulation, keeps rendering the scene behind.
   setPaused(paused: boolean): void;
+  // Intro cinematic (skippable): wife narration over visual scenes.
+  startIntro(startScene?: number): void;
+  skipIntro(): void;
   setAudioSettings(settings: Partial<AudioSettings>): void;
   toggleMute(): boolean;
   dispose(): void;
@@ -282,7 +315,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   const environmentGenerator = new THREE.PMREMGenerator(renderer);
   scene.environment = environmentGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.26;
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 80);
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV_LANDSCAPE, 16 / 9, 0.1, 130);
 
   const hemisphereLight = new THREE.HemisphereLight(0x8fa58c, 0x141a14, 0.62);
   scene.add(hemisphereLight);
@@ -292,10 +325,11 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   moonlight.position.set(7, 15, 8);
   moonlight.castShadow = true;
   moonlight.shadow.mapSize.set(1024, 1024);
-  moonlight.shadow.camera.left = -16;
-  moonlight.shadow.camera.right = 16;
-  moonlight.shadow.camera.top = 16;
-  moonlight.shadow.camera.bottom = -16;
+  // Wider shadow frustum to cover the pulled-back landscape view.
+  moonlight.shadow.camera.left = -24;
+  moonlight.shadow.camera.right = 24;
+  moonlight.shadow.camera.top = 24;
+  moonlight.shadow.camera.bottom = -24;
   scene.add(moonlight);
   scene.add(moonlight.target);
 
@@ -304,15 +338,15 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   const heroLight = new THREE.PointLight(0xff9a3c, 9, 10, 1.9);
   scene.add(heroLight);
 
-  // Green rim light from behind-left: separates the dark silhouette
-  // from the fog and picks out the cloak/lamellar edges.
-  const rimLight = new THREE.DirectionalLight(0x2e8a5f, 1.25);
+  // Pale moonlight rim from behind-left: separates the dark silhouette
+  // from the fog. (Green light = corruption only, never ambient.)
+  const rimLight = new THREE.DirectionalLight(0x7d99a8, 1.15);
   rimLight.position.set(-9, 7, -10);
   scene.add(rimLight);
   scene.add(rimLight.target);
 
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(52, 40),
+    new THREE.CircleGeometry(76, 48),
     new THREE.MeshStandardMaterial({ color: 0x2c2e33, flatShading: true, roughness: 1 }),
   );
   ground.rotation.x = -Math.PI / 2;
@@ -351,6 +385,10 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   let heroInvulnerableUntil = 0;
   let heroKnockbackX = 0;
   let heroKnockbackZ = 0;
+  // Smoothed locomotion velocity: acceleration/deceleration instead
+  // of instant full-speed starts and dead stops.
+  let heroVelocityX = 0;
+  let heroVelocityZ = 0;
   let lastCombatEvent: string | null = null;
   let bossIntroUntil = 0;
   let bossIntroCardData: { name: string; rankTitle: string; title: string } | null = null;
@@ -401,6 +439,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
 
   // --- Act 1 slice state ---
   let sliceHandles: SliceHandles | null = null;
+  let introCinematic: IntroCinematic | null = null;
   let atmosphere: Atmosphere | null = null;
   let kibaSpawned = false;
   let dialogueNpcId: string | null = null;
@@ -446,8 +485,11 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
 
   function applyJuice(kind: JuiceKind): void {
     // Impact audio rides the same juice events as hit-stop/shake.
-    if (kind === 'hit') audio.play('impact-flesh');
-    if (kind === 'heavy-hit') audio.play('impact-armor');
+    // Hero blade into monster flesh = slash/tear, never metal.
+    // Ground slam is earth/stone thump even when it misses the hero.
+    if (kind === 'hit') audio.play(combatContactSfx('flesh-light'));
+    if (kind === 'heavy-hit') audio.play(combatContactSfx('flesh-heavy'));
+    if (kind === 'ground-slam') audio.play('break-stone', 0.9);
     if (kind === 'kill') audio.play('enemy-death');
     if (kind === 'stagger') audio.play('poise-break');
     if (kind === 'guard-break') audio.play('guard-break');
@@ -462,6 +504,9 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       case 'heavy-hit':
         hitStopSeconds = Math.max(hitStopSeconds, 0.09);
         shakeMagnitude = Math.max(shakeMagnitude, 0.16);
+        break;
+      case 'ground-slam':
+        shakeMagnitude = Math.max(shakeMagnitude, 0.14);
         break;
       case 'kill':
         hitStopSeconds = Math.max(hitStopSeconds, 0.07);
@@ -520,8 +565,13 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       // ambience, pitch rises with the chain. Plus slow-mo, hit-stop,
       // screen pulse (HUD flash), camera push, blade snap pose.
       const chainPitch = 1 + Math.min(resolution.chain - 1, 6) * 0.09;
-      audio.duckMusicAmbient(0.32, 0.72);
-      audio.play('deflect-clang', 1.35, chainPitch);
+      const metalOnMetal = hit.weaponKind === 'metal-blade';
+      audio.duckMusicAmbient(metalOnMetal ? 0.32 : 0.18, metalOnMetal ? 0.72 : 0.4);
+      audio.play(
+        combatContactSfx('deflect', hit.weaponKind),
+        metalOnMetal ? 1.35 : 1,
+        chainPitch,
+      );
       hitStopSeconds = Math.max(hitStopSeconds, hit.attackerIsBoss ? 0.11 : 0.075);
       slowMotionUntil = engineElapsedSeconds + 0.22;
       shakeMagnitude = Math.max(shakeMagnitude, 0.05 + resolution.chain * 0.012);
@@ -540,8 +590,9 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       return resolution;
     }
     if (resolution.kind === 'blocked') {
-      // Dull thud, quiet by contrast; chip damage + posture build.
-      audio.play('block-thud');
+      // Enemy blade on guard = short clank; claws/club/root/spirit
+      // on guard = dull thud. Chip damage + posture either way.
+      audio.play(combatContactSfx('block', hit.weaponKind));
       lastPostureDamageAt = engineElapsedSeconds;
       shakeMagnitude = Math.max(shakeMagnitude, 0.045);
       const chip = Math.max(1, resolution.heroDamage - derived.defense * 0.2);
@@ -560,11 +611,19 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     }
     // Plain hit or perilous guard break.
     if (resolution.kind === 'perilous-guard-break') {
+      if (hit.weaponKind === 'metal-blade') {
+        audio.play(combatContactSfx('block', hit.weaponKind), 1.15);
+      }
       audio.play('posture-break');
       hero.playStagger();
       hero.playKnockdown();
       lastCombatEvent = `${sourceName} — perilous! Dodge it, don't block!`;
     } else {
+      // An enemy blade that lands cuts flesh (tear); bites/clubs/
+      // roots/spirit land as the dull hero-hurt thump via juice.
+      if (hit.weaponKind === 'metal-blade') {
+        audio.play(combatContactSfx(amount >= 26 ? 'flesh-heavy' : 'flesh-light'), 0.85);
+      }
       hero.playHit(amount >= 26);
     }
     const reduced = Math.max(1, resolution.heroDamage - derived.defense * 0.35);
@@ -695,6 +754,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   }
 
   function spawnArenaPack(packId: string): void {
+    if (introCinematic?.active) introCinematic.skip();
     activeEvent = null;
     const pack = ARENA_PACKS[packId] ?? ARENA_PACKS.mixed;
     combat.spawnPack(pack, hero.group.position.x, hero.group.position.z - 7, {
@@ -705,6 +765,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   }
 
   function spawnBossArena(bossId: string): void {
+    if (introCinematic?.active) introCinematic.skip();
     combat.clear();
     activeEvent = null;
     hero.group.position.set(SLICE_ARENA_SPAWN.x, 0, SLICE_ARENA_SPAWN.z);
@@ -893,6 +954,13 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       interactNpcName: dialogueNpcId
         ? null
         : (npcDefinition(nearestSliceNpc()?.npcId ?? '')?.name ?? null),
+      intro: introCinematic?.active
+        ? {
+            sceneIndex: introCinematic.sceneIndex,
+            fadeOpacity: introCinematic.fadeOpacity,
+            titleOpacity: introCinematic.titleOpacity,
+          }
+        : null,
       dialogue: dialogueSnapshot(),
     };
   }
@@ -1197,6 +1265,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   let currentAct: ActSceneConfig | null = null;
 
   function setAct(actId: ActId): void {
+    if (introCinematic?.active) introCinematic.skip();
     const actScene = ACT_SCENES[actId];
     currentAct = actScene;
     scene.fog = new THREE.Fog(actScene.fogColor, actScene.fogNear, actScene.fogFar);
@@ -1515,6 +1584,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     if (!hero.playSkill(skillId)) {
       return false;
     }
+    audio.play(skillId === 'ember-slam' ? 'sword-heavy' : 'sword-light', 0.95);
     const derived = getDerivedStats();
     skillReadyAtSeconds.set(
       skillId,
@@ -1551,12 +1621,52 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     return Math.max(0, (skillReadyAtSeconds.get(skillId) ?? 0) - engineElapsedSeconds);
   }
 
-  // Starting gear: the warrior as he arrives in Act 1.
-  equipItem('katana-chipped');
-  equipItem('shield-round');
-  equipItem('armor-darksteel');
-  equipItem('cape-tattered');
+  // Starting gear: lowest tier, poor ronin (data/items.ts STARTING_GEAR).
+  Object.values(STARTING_GEAR).forEach((itemId) => {
+    if (itemId) equipItem(itemId);
+  });
   setAct('act1-forest');
+
+  // --- Intro cinematic (skippable) ---
+  // Auto-plays on a fresh load; test deep-links (?slice=, ?boss=,
+  // ?pack=, ?intro=skip) go straight to gameplay. ?introScene=N
+  // freezes scene N for screenshots.
+  introCinematic = createIntroCinematic({
+    scene,
+    worldGroup,
+    heroGroup: hero.group,
+    onSwordDrawn: () => {
+      const startingSword = STARTING_GEAR.rightHand;
+      if (startingSword) equipItem(startingSword);
+    },
+    onFinished: () => {
+      sliceHandles?.npcGroups.forEach((npcGroup) => { npcGroup.visible = true; });
+      sliceHandles?.npcMarkers.forEach((marker) => { marker.visible = true; });
+      notifyStateChange();
+    },
+  });
+  function startIntro(startScene = 0, freezeAtProgress?: number): void {
+    hero.equip('rightHand', null); // sword is buried until scene 5
+    sliceHandles?.npcGroups.forEach((npcGroup) => { npcGroup.visible = false; });
+    sliceHandles?.npcMarkers.forEach((marker) => { marker.visible = false; });
+    introCinematic?.start(startScene, freezeAtProgress);
+    notifyStateChange();
+  }
+  function skipIntro(): void {
+    introCinematic?.skip();
+    notifyStateChange();
+  }
+  {
+    const introParams = new URLSearchParams(window.location.search);
+    const isDeepLink =
+      introParams.has('slice') || introParams.has('boss') || introParams.has('pack');
+    const introSceneParam = introParams.get('introScene');
+    if (introSceneParam !== null) {
+      startIntro(Number(introSceneParam) || 0, 0.55);
+    } else if (!isDeepLink && introParams.get('intro') !== 'skip') {
+      startIntro();
+    }
+  }
 
   // --- Input ---
   // TAP attack = light combo chain. HOLD attack = charge heavy,
@@ -1586,8 +1696,10 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     comboSequence = resolution.finisher ? '' : resolution.sequence;
     comboMoveName = `${resolution.sequence} ${move.name}`;
     lastComboMoveAt = engineElapsedSeconds + move.durationSeconds;
+    // Swing whoosh only until contact: heroStrike plays the flesh
+    // tear on a hit, and guard-break thump only if poise actually
+    // breaks. A miss therefore stays a pure whoosh.
     audio.play(input === 'H' ? 'sword-heavy' : 'sword-light');
-    if (move.effect === 'crush') audio.play('guard-break', 0.55);
     const derived = getDerivedStats();
     const chargeScale =
       input === 'H'
@@ -1658,6 +1770,10 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   }
 
   function handleKeyDown(event: KeyboardEvent): void {
+    if (introCinematic?.active) {
+      if (event.key === 'Escape' || event.key === 'Enter') skipIntro();
+      return;
+    }
     audio.unlock();
     pressedKeys.add(event.key.toLowerCase());
     if (event.key === ' ' && !event.repeat) {
@@ -1715,6 +1831,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     if (upKey === 'l' || upKey === 'v') setBlocking(false);
   }
   function handlePointerDown(event: PointerEvent): void {
+    if (introCinematic?.active) return;
     audio.unlock();
     if ((event.target as HTMLElement).closest('button, [data-hud-control]')) {
       return;
@@ -1729,11 +1846,14 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   container.addEventListener('pointerdown', handlePointerDown);
   window.addEventListener('pointerup', handlePointerUp);
 
+  let cameraAspect = 16 / 9;
   function handleResize(): void {
-    const width = container.clientWidth;
-    const height = container.clientHeight;
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
     renderer.setSize(width, height);
-    camera.aspect = width / height;
+    cameraAspect = width / height;
+    camera.aspect = cameraAspect;
+    camera.fov = cameraFovForAspect(cameraAspect);
     camera.updateProjectionMatrix();
   }
   handleResize();
@@ -1744,12 +1864,37 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   let flickerTime = 0;
 
   let lastCombatNotifySeconds = -1;
+  let lastIntroNotifySeconds = -1;
   let footstepAccumulator = 0;
 
   function animate(): void {
     animationFrameId = requestAnimationFrame(animate);
     const rawDeltaSeconds = Math.min(clock.getDelta(), 0.05);
     if (paused) {
+      renderer.render(scene, camera);
+      return;
+    }
+    if (introCinematic?.active) {
+      flickerTime += rawDeltaSeconds;
+      atmosphere?.update(rawDeltaSeconds, flickerTime, hero.group.position);
+      introCinematic.update(rawDeltaSeconds, camera);
+      hero.setMoving(introCinematic.heroMoving, false, false);
+      hero.update(rawDeltaSeconds);
+      worldGroup.traverse((child) => {
+        if (child.name === 'torch-flame' || child.name === 'lantern-flame') {
+          const flickerScale = 1 + Math.sin(flickerTime * 13 + child.id) * 0.14;
+          child.scale.set(flickerScale, 1 + Math.sin(flickerTime * 17 + child.id) * 0.2, flickerScale);
+        }
+      });
+      heroLight.position.set(hero.group.position.x + 2.4, 2.1, hero.group.position.z + 1.2);
+      moonlight.position.set(hero.group.position.x + 11, 23, hero.group.position.z + 13);
+      moonlight.target.position.copy(hero.group.position);
+      rimLight.position.set(hero.group.position.x - 14, 10, hero.group.position.z - 16);
+      rimLight.target.position.copy(hero.group.position);
+      if (flickerTime - lastIntroNotifySeconds > 0.08) {
+        lastIntroNotifySeconds = flickerTime;
+        notifyStateChange();
+      }
       renderer.render(scene, camera);
       return;
     }
@@ -1860,13 +2005,11 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     const moving = canMove && inputMagnitude > 0.12;
     const sprinting =
       moving && pressedKeys.has('shift') && !hero.isCharging() && stamina > 1;
-    const running = sprinting;
     if (sprinting) {
       stamina = Math.max(0, stamina - 13 * deltaSeconds);
       lastStaminaUseAt = engineElapsedSeconds;
     }
     const dodging = engineElapsedSeconds < dodgeEndsAt;
-    hero.setMoving(moving && !dodging, running, sprinting);
 
     // Hero knockback from enemy hits.
     hero.group.position.x += heroKnockbackX * deltaSeconds;
@@ -1877,8 +2020,10 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
 
     if (dodging) {
       const dodgeSpeed = DEFENSE.dodgeDistanceMeters / DEFENSE.dodgeDurationSeconds;
-      hero.group.position.x += dodgeDirectionX * dodgeSpeed * deltaSeconds;
-      hero.group.position.z += dodgeDirectionZ * dodgeSpeed * deltaSeconds;
+      heroVelocityX = dodgeDirectionX * dodgeSpeed;
+      heroVelocityZ = dodgeDirectionZ * dodgeSpeed;
+      hero.group.position.x += heroVelocityX * deltaSeconds;
+      hero.group.position.z += heroVelocityZ * deltaSeconds;
       if (engineElapsedSeconds - lastGhostAt > 0.045) {
         lastGhostAt = engineElapsedSeconds;
         const ghost = new THREE.Mesh(
@@ -1891,23 +2036,52 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
         scene.add(ghost);
         dodgeGhosts.push({ mesh: ghost, lifeSeconds: 0 });
       }
-    } else if (moving) {
-      const moveDirection = new THREE.Vector3(inputX + inputZ, 0, inputZ - inputX).normalize();
+    } else {
+      // Desired velocity from input; actual velocity accelerates
+      // toward it (and decelerates to rest on release), so starts,
+      // stops and direction changes carry weight. Partial joystick
+      // magnitude therefore walks, full tilt runs, shift sprints —
+      // the rig blends its gait from the actual speed below.
       const chargeSlow = hero.isCharging() ? 0.35 : defense.blocking ? 0.45 : 1;
-      hero.group.position.addScaledVector(
-        moveDirection,
-        (sprinting ? HERO_SPEED * 1.72 : HERO_SPEED) *
+      const desiredSpeed = moving
+        ? (sprinting ? HERO_SPEED * 1.72 : HERO_SPEED) *
           getDerivedStats().moveSpeedMultiplier *
           chargeSlow *
-          inputMagnitude *
-          deltaSeconds,
-      );
-      const targetRotation = Math.atan2(moveDirection.x, moveDirection.z);
-      let rotationDelta = targetRotation - hero.group.rotation.y;
-      while (rotationDelta > Math.PI) rotationDelta -= Math.PI * 2;
-      while (rotationDelta < -Math.PI) rotationDelta += Math.PI * 2;
-      hero.group.rotation.y += rotationDelta * Math.min(1, deltaSeconds * 12);
+          inputMagnitude
+        : 0;
+      let desiredVelocityX = 0;
+      let desiredVelocityZ = 0;
+      if (moving) {
+        const directionLength = Math.max(Math.hypot(inputX + inputZ, inputZ - inputX), 0.0001);
+        desiredVelocityX = ((inputX + inputZ) / directionLength) * desiredSpeed;
+        desiredVelocityZ = ((inputZ - inputX) / directionLength) * desiredSpeed;
+      }
+      const velocityDeltaX = desiredVelocityX - heroVelocityX;
+      const velocityDeltaZ = desiredVelocityZ - heroVelocityZ;
+      const velocityDeltaLength = Math.hypot(velocityDeltaX, velocityDeltaZ);
+      const acceleration = moving ? 17 : 24;
+      const maxVelocityChange = acceleration * deltaSeconds;
+      if (velocityDeltaLength > 0.0001) {
+        const changeScale = Math.min(1, maxVelocityChange / velocityDeltaLength);
+        heroVelocityX += velocityDeltaX * changeScale;
+        heroVelocityZ += velocityDeltaZ * changeScale;
+      }
+      hero.group.position.x += heroVelocityX * deltaSeconds;
+      hero.group.position.z += heroVelocityZ * deltaSeconds;
+      if (moving) {
+        const targetRotation = Math.atan2(desiredVelocityX, desiredVelocityZ);
+        let rotationDelta = targetRotation - hero.group.rotation.y;
+        while (rotationDelta > Math.PI) rotationDelta -= Math.PI * 2;
+        while (rotationDelta < -Math.PI) rotationDelta += Math.PI * 2;
+        const turnRate = sprinting ? 8.5 : 11;
+        hero.group.rotation.y +=
+          rotationDelta * (1 - Math.exp(-deltaSeconds * turnRate));
+      }
     }
+    hero.setMoveSpeed(
+      dodging ? 0 : Math.hypot(heroVelocityX, heroVelocityZ),
+      sprinting,
+    );
 
     if (currentAct?.id === 'act1-forest') {
       const resolved = resolveCircleColliders(
@@ -1968,7 +2142,8 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       });
     }
     if (moving) {
-      footstepAccumulator += deltaSeconds * (running ? 1.5 : 1);
+      footstepAccumulator +=
+        deltaSeconds * Math.max(0.55, Math.hypot(heroVelocityX, heroVelocityZ) / HERO_SPEED);
       if (footstepAccumulator > 0.34) {
         footstepAccumulator = 0;
         const onBridge =
@@ -2023,11 +2198,13 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
 
     // Camera + lights follow the hero. Finisher pushes in; shake adds
     // a decaying offset.
-    const cameraOffset = CAMERA_OFFSET.clone();
+    const cameraOffset = CAMERA_OFFSET.clone().multiplyScalar(
+      cameraDistanceScaleForAspect(cameraAspect),
+    );
     if (finisherCinematic) {
       const finisher = finisherForBoss(finisherCinematic.bossId);
       const push = finisher?.cameraPushMeters ?? 3.5;
-      cameraOffset.multiplyScalar(Math.max(0.35, 1 - push / CAMERA_OFFSET.length()));
+      cameraOffset.multiplyScalar(Math.max(0.35, 1 - push / cameraOffset.length()));
     }
     if (cameraPush > 0.01) {
       cameraOffset.multiplyScalar(1 - cameraPush * 0.09);
@@ -2039,17 +2216,17 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       camera.position.y += (Math.random() - 0.5) * shakeMagnitude * 0.7;
       camera.position.z += (Math.random() - 0.5) * shakeMagnitude;
     }
-    camera.lookAt(hero.group.position.x, 0.8, hero.group.position.z);
+    camera.lookAt(hero.group.position.x, 0.65, hero.group.position.z);
     heroLight.position.set(hero.group.position.x + 2.4, 2.1, hero.group.position.z + 1.2);
     heroLight.intensity = 8.5 + Math.sin(flickerTime * 11) * 1.2 + Math.sin(flickerTime * 23) * 0.8;
-    moonlight.position.set(hero.group.position.x + 7, 15, hero.group.position.z + 8);
-    rimLight.position.set(hero.group.position.x - 9, 7, hero.group.position.z - 10);
+    moonlight.position.set(hero.group.position.x + 11, 23, hero.group.position.z + 13);
+    rimLight.position.set(hero.group.position.x - 14, 10, hero.group.position.z - 16);
     rimLight.target.position.copy(hero.group.position);
     moonlight.target.position.copy(hero.group.position);
 
     // Torch flame flicker (flames are named in the prop model).
     worldGroup.traverse((child) => {
-      if (child.name === 'torch-flame') {
+      if (child.name === 'torch-flame' || child.name === 'lantern-flame') {
         const flickerScale = 1 + Math.sin(flickerTime * 13 + child.id) * 0.14;
         child.scale.set(flickerScale, 1 + Math.sin(flickerTime * 17 + child.id) * 0.2, flickerScale);
       }
@@ -2166,6 +2343,8 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     setPaused: (nextPaused: boolean) => {
       paused = nextPaused;
     },
+    startIntro: (startScene?: number) => startIntro(startScene ?? 0),
+    skipIntro,
     setAudioSettings: (settings: Partial<AudioSettings>) => {
       audio.setSettings(settings);
       notifyStateChange();

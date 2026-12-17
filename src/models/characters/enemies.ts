@@ -26,11 +26,19 @@ export interface CreatureRig {
   armLeft: THREE.Group;
   armRight: THREE.Group;
   legs: THREE.Group[];
+  // Jointed limbs where the model has them (empty for Elderroot /
+  // robe-hidden legs): animator bends knees in swing-through and
+  // elbows on arm pump / attack anticipation.
+  knees: THREE.Group[];
+  elbows: THREE.Group[];
   flashMaterials: FlashMaterial[];
   heightMeters: number;
 }
 
-function finalizeRig(rig: Omit<CreatureRig, 'flashMaterials'>): CreatureRig {
+function finalizeRig(
+  rig: Omit<CreatureRig, 'flashMaterials' | 'knees' | 'elbows'> &
+    Partial<Pick<CreatureRig, 'knees' | 'elbows'>>,
+): CreatureRig {
   // Clone materials per instance so hit-flash emissive doesn't leak
   // into every other creature sharing the palette cache.
   const flashMaterials: FlashMaterial[] = [];
@@ -45,7 +53,7 @@ function finalizeRig(rig: Omit<CreatureRig, 'flashMaterials'>): CreatureRig {
       });
     }
   });
-  return { ...rig, flashMaterials };
+  return { knees: [], elbows: [], ...rig, flashMaterials };
 }
 
 function glowingEyes(
@@ -105,15 +113,15 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
         0.02,
         0.035,
         0.3 - crackIndex * 0.03,
-        'lanternGreen',
+        'corruptionGreen',
         [sideSign * 0.27, 0.12 - crackIndex * 0.11, 0.34 - crackIndex * 0.21],
       );
-      crack.material = emissiveMaterial('lanternGreen', alpha ? 1.9 : 1.45);
+      crack.material = emissiveMaterial('corruptionGreen', alpha ? 1.9 : 1.45);
       crack.rotation.x = 0.5 - crackIndex * 0.28;
       crack.rotation.y = sideSign * 0.15;
       body.add(crack);
     }
-    const shoulderGlow = createGlowSprite(PALETTE.lanternGreen, alpha ? 0.85 : 0.55, 0.32);
+    const shoulderGlow = createGlowSprite(PALETTE.corruptionGreen, alpha ? 0.85 : 0.55, 0.32);
     shoulderGlow.position.set(sideSign * 0.3, 0.05, 0.3);
     body.add(shoulderGlow);
   });
@@ -178,6 +186,7 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
   body.add(tail);
 
   const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
   const legPositions: Array<[number, number]> = [
     [-0.2, 0.42],
     [0.2, 0.42],
@@ -188,10 +197,14 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
     const hip = new THREE.Group();
     hip.position.set(legX, -0.18, legZ);
     hip.add(limb(0.11, 0.06, 0.42, fur, [0, -0.2, 0], 'cloth'));
-    hip.add(limb(0.055, 0.04, 0.34, fur, [0, -0.52, 0.02], 'cloth'));
-    hip.add(box(0.11, 0.07, 0.2, 'hairBlack', [0, -0.7, 0.05], 'matte'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.4, 0);
+    knee.add(limb(0.055, 0.04, 0.34, fur, [0, -0.12, 0.02], 'cloth'));
+    knee.add(box(0.11, 0.07, 0.2, 'hairBlack', [0, -0.3, 0.05], 'matte'));
+    hip.add(knee);
     body.add(hip);
     legs.push(hip);
+    knees.push(knee);
   });
 
 
@@ -263,11 +276,11 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
     });
   }
   // Paw claws on all four feet + tail segment clumps.
-  legs.forEach((leg) => {
+  knees.forEach((knee) => {
     [-0.035, 0, 0.035].forEach((clawX) => {
-      const claw = cone(0.014, 0.09, 4, 'bone', [clawX, -0.72, 0.17], 'matte');
+      const claw = cone(0.014, 0.09, 4, 'bone', [clawX, -0.32, 0.17], 'matte');
       claw.rotation.x = 1.35;
-      leg.add(claw);
+      knee.add(claw);
     });
   });
   for (let tailIndex = 0; tailIndex < 4; tailIndex += 1) {
@@ -285,6 +298,7 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
     armLeft: legs[0],
     armRight: legs[1],
     legs,
+    knees,
     heightMeters: 1.15,
   });
 }
@@ -389,6 +403,7 @@ export function createOni(
   };
   const armLeft = makeArm(-1);
   const armRight = makeArm(1);
+  const elbows = [armLeft.children[1] as THREE.Group, armRight.children[1] as THREE.Group];
   const club = new THREE.Group();
   club.position.set(0.16, -0.62, 0.05);
   club.add(cylinder(0.05, 0.07, 0.7, 6, 'woodDark', [0, 0.2, 0], 'matte'));
@@ -505,13 +520,19 @@ export function createOni(
 
 
   const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
   [-1, 1].forEach((sideSign) => {
     const hip = new THREE.Group();
     hip.position.set(0.28 * sideSign, -0.48, 0);
-    hip.add(limb(0.19, 0.12, 0.5, skin, [0, -0.24, 0], 'cloth'));
-    hip.add(box(0.2, 0.1, 0.34, skin, [0, -0.52, 0.07], 'cloth'));
+    hip.add(limb(0.19, 0.13, 0.34, skin, [0, -0.16, 0], 'cloth'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.32, 0);
+    knee.add(limb(0.13, 0.1, 0.26, skin, [0, -0.1, 0], 'cloth'));
+    knee.add(box(0.2, 0.1, 0.34, skin, [0, -0.2, 0.07], 'cloth'));
+    hip.add(knee);
     body.add(hip);
     legs.push(hip);
+    knees.push(knee);
   });
 
   // Finger claws on both fists + toe claws.
@@ -522,14 +543,14 @@ export function createOni(
       (arm.children[1] as THREE.Group).add(claw);
     });
   });
-  legs.forEach((leg) => {
+  knees.forEach((knee) => {
     [-0.06, 0, 0.06].forEach((clawX) => {
-      const toeClaw = cone(0.026, 0.14, 4, 'bone', [clawX, -0.54, 0.28], 'matte');
+      const toeClaw = cone(0.026, 0.14, 4, 'bone', [clawX, -0.22, 0.28], 'matte');
       toeClaw.rotation.x = 1.4;
-      leg.add(toeClaw);
+      knee.add(toeClaw);
     });
   });
-  return finalizeRig({ group, body, head, armLeft, armRight, legs, heightMeters: 2.1 });
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, knees, elbows, heightMeters: 2.1 });
 }
 
 // --- Bandit (hooded bandit / Captain Daigo) --------------------------
@@ -577,21 +598,26 @@ export function createBandit(options: { lord?: boolean } = {}): CreatureRig {
   head.add(box(0.3, 0.16, 0.1, 'hairBlack', [0, -0.1, 0.16], 'cloth'));
   glowingEyes(head, 0.08, 0.04, 0.2, 'emberOrange', 0.03);
 
+  const elbows: THREE.Group[] = [];
   const makeArm = (sideSign: number, withBlade: boolean): THREE.Group => {
     const shoulder = new THREE.Group();
     shoulder.position.set(0.34 * sideSign, 0.4, 0);
     shoulder.add(limb(0.11, 0.08, 0.5, cloth, [0.05 * sideSign, -0.24, 0], 'cloth'));
-    shoulder.add(limb(0.08, 0.06, 0.44, cloth, [0.08 * sideSign, -0.62, 0.04], 'cloth'));
-    shoulder.add(ball(0.055, 0.07, 0.06, 'skinShadow', [0.08 * sideSign, -0.86, 0.05], 'matte', 6, 5));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.06 * sideSign, -0.46, 0.02);
+    elbow.add(limb(0.08, 0.06, 0.44, cloth, [0.02 * sideSign, -0.18, 0.02], 'cloth'));
+    elbow.add(ball(0.055, 0.07, 0.06, 'skinShadow', [0.02 * sideSign, -0.42, 0.03], 'matte', 6, 5));
     if (withBlade) {
       const blade = new THREE.Group();
-      blade.position.set(0.08 * sideSign, -0.84, 0.06);
+      blade.position.set(0.02 * sideSign, -0.4, 0.04);
       blade.add(cylinder(0.03, 0.03, 0.24, 5, 'leatherDark', [0, 0, 0], 'matte'));
       const edge = spike(0.07, 0.95, 'steelLight', [0, 0.56, 0], 'polished');
       blade.add(edge);
       blade.rotation.x = 0.85;
-      shoulder.add(blade);
+      elbow.add(blade);
     }
+    shoulder.add(elbow);
+    elbows.push(elbow);
     shoulder.rotation.z = 0.22 * sideSign;
     body.add(shoulder);
     return shoulder;
@@ -647,23 +673,28 @@ export function createBandit(options: { lord?: boolean } = {}): CreatureRig {
 
 
   const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
   [-1, 1].forEach((sideSign) => {
     const hip = new THREE.Group();
     hip.position.set(0.17 * sideSign, -0.55, 0);
     hip.add(limb(0.13, 0.09, 0.5, 'clothGrey', [0, -0.24, 0], 'cloth'));
-    hip.add(limb(0.09, 0.07, 0.44, 'clothGrey', [0, -0.66, 0], 'cloth'));
-    hip.add(box(0.13, 0.08, 0.26, 'leatherDark', [0, -0.9, 0.05], 'matte'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.47, 0);
+    knee.add(limb(0.09, 0.07, 0.44, 'clothGrey', [0, -0.19, 0], 'cloth'));
+    knee.add(box(0.13, 0.08, 0.26, 'leatherDark', [0, -0.43, 0.05], 'matte'));
+    hip.add(knee);
     body.add(hip);
     legs.push(hip);
+    knees.push(knee);
   });
 
-  legs.forEach((leg) => {
+  legs.forEach((leg, legIndex) => {
     leg.add(ball(0.09, 0.09, 0.06, options.lord ? 'steelDark' : 'leatherBrown', [0, -0.48, 0.08], 'metal', 7, 5));
-    [-0.72, -0.8].forEach((wrapY) => {
-      leg.add(box(0.16, 0.035, 0.18, 'leatherDark', [0, wrapY, 0.01], 'cloth'));
+    [-0.25, -0.33].forEach((wrapY) => {
+      knees[legIndex].add(box(0.16, 0.035, 0.18, 'leatherDark', [0, wrapY, 0.01], 'cloth'));
     });
   });
-  return finalizeRig({ group, body, head, armLeft, armRight, legs, heightMeters: 1.85 });
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, knees, elbows, heightMeters: 1.85 });
 }
 
 // --- Ghoul (drowned farmer / corrupted villager) ---------------------
@@ -711,20 +742,25 @@ export function createGhoul(): CreatureRig {
   glowingEyes(head, 0.075, 0.05, 0.2, 'emeraldBright', 0.032);
 
   // Over-long arms ending in claws — the grab silhouette.
+  const elbows: THREE.Group[] = [];
   const makeArm = (sideSign: number): THREE.Group => {
     const shoulder = new THREE.Group();
     shoulder.position.set(0.3 * sideSign, 0.36, 0);
     shoulder.add(limb(0.09, 0.065, 0.58, skin, [0.06 * sideSign, -0.28, 0], 'cloth'));
-    shoulder.add(limb(0.065, 0.05, 0.56, skin, [0.1 * sideSign, -0.78, 0.05], 'cloth'));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.08 * sideSign, -0.54, 0.03);
+    elbow.add(limb(0.065, 0.05, 0.56, skin, [0.02 * sideSign, -0.26, 0.02], 'cloth'));
     for (let clawIndex = 0; clawIndex < 3; clawIndex += 1) {
       const claw = cone(
         0.022, 0.2, 4, 'bone',
-        [(0.1 + (clawIndex - 1) * 0.06) * sideSign, -1.12, 0.1],
+        [(0.02 + (clawIndex - 1) * 0.06) * sideSign, -0.58, 0.07],
         'matte',
       );
       claw.rotation.x = Math.PI * 0.85;
-      shoulder.add(claw);
+      elbow.add(claw);
     }
+    shoulder.add(elbow);
+    elbows.push(elbow);
     shoulder.rotation.z = 0.3 * sideSign;
     body.add(shoulder);
     return shoulder;
@@ -733,17 +769,22 @@ export function createGhoul(): CreatureRig {
   const armRight = makeArm(1);
 
   const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
   [-1, 1].forEach((sideSign) => {
     const hip = new THREE.Group();
     hip.position.set(0.16 * sideSign, -0.5, 0);
     hip.add(limb(0.12, 0.08, 0.46, 'clothGrey', [0, -0.22, 0], 'cloth'));
-    hip.add(limb(0.08, 0.06, 0.42, skin, [0, -0.62, 0], 'cloth'));
-    hip.add(box(0.12, 0.07, 0.24, skin, [0, -0.86, 0.05], 'cloth'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.44, 0);
+    knee.add(limb(0.08, 0.06, 0.42, skin, [0, -0.18, 0], 'cloth'));
+    knee.add(box(0.12, 0.07, 0.24, skin, [0, -0.42, 0.05], 'cloth'));
+    hip.add(knee);
     body.add(hip);
     legs.push(hip);
+    knees.push(knee);
   });
 
-  return finalizeRig({ group, body, head, armLeft, armRight, legs, heightMeters: 1.8 });
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, knees, elbows, heightMeters: 1.8 });
 }
 
 // --- Hina, the Lantern Witch -----------------------------------------
@@ -781,12 +822,17 @@ export function createHina(): CreatureRig {
   head.add(taperedBox(0.3, 0.4, 0.09, 0.12, 0.85, 'hairBlack', [0, -0.32, -0.2], 'cloth'));
   glowingEyes(head, 0.075, 0.02, 0.19, 'emeraldBright', 0.03);
 
+  const elbows: THREE.Group[] = [];
   const makeArm = (sideSign: number): THREE.Group => {
     const shoulder = new THREE.Group();
     shoulder.position.set(0.3 * sideSign, 0.52, 0);
     // Wide sleeve.
     shoulder.add(taperedBox(0.2, 0.34, 0.22, 0.36, 0.62, 'emeraldDeep', [0.08 * sideSign, -0.3, 0], 'cloth'));
-    shoulder.add(limb(0.06, 0.045, 0.4, 'skinPale', [0.1 * sideSign, -0.68, 0.03], 'cloth'));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.09 * sideSign, -0.56, 0.02);
+    elbow.add(limb(0.06, 0.045, 0.4, 'skinPale', [0.01 * sideSign, -0.14, 0.01], 'cloth'));
+    shoulder.add(elbow);
+    elbows.push(elbow);
     shoulder.rotation.z = 0.4 * sideSign;
     body.add(shoulder);
     return shoulder;
@@ -795,18 +841,18 @@ export function createHina(): CreatureRig {
   const armRight = makeArm(1);
   // Lantern staff in the right hand: the drain/bolt source.
   const staff = new THREE.Group();
-  staff.position.set(0.1, -0.8, 0.05);
+  staff.position.set(0.01, -0.26, 0.03);
   staff.add(cylinder(0.028, 0.028, 1.5, 5, 'woodDark', [0, 0.45, 0], 'matte'));
   const lanternFrame = box(0.3, 0.38, 0.3, 'ironDark', [0, 1.28, 0], 'metal');
   staff.add(lanternFrame);
   const lanternCore = new THREE.Mesh(
     new THREE.OctahedronGeometry(0.13),
-    emissiveMaterial('emeraldBright', 2.4),
+    emissiveMaterial('corruptionGreen', 2.4),
   );
   lanternCore.position.set(0, 1.28, 0);
   staff.add(lanternCore);
   staff.add(cone(0.26, 0.16, 4, 'ironDark', [0, 1.55, 0], 'metal'));
-  armRight.add(staff);
+  elbows[1].add(staff);
 
   // Floating pose: robe hem lifted, spirit flames orbit her, a ring
   // of small lanterns hangs behind her like a halo array.
@@ -815,7 +861,7 @@ export function createHina(): CreatureRig {
     const angle = (flameIndex / 5) * Math.PI * 2;
     const flame = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.07),
-      emissiveMaterial('emeraldBright', 2.2),
+      emissiveMaterial('corruptionGreen', 2.2),
     );
     flame.position.set(Math.sin(angle) * 0.62, 0.25 + (flameIndex % 2) * 0.22, Math.cos(angle) * 0.62);
     body.add(flame);
@@ -906,7 +952,7 @@ export function createHina(): CreatureRig {
   // Teardrop flames (cone over core) replacing plain diamonds.
   for (let flameIndex = 0; flameIndex < 5; flameIndex += 1) {
     const angle = (flameIndex / 5) * Math.PI * 2 + 0.63;
-    const flameTip = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.15, 6), emissiveMaterial('emeraldBright', 1.9));
+    const flameTip = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.15, 6), emissiveMaterial('corruptionGreen', 1.9));
     flameTip.position.set(Math.sin(angle) * 0.62, 0.48 + (flameIndex % 2) * 0.22, Math.cos(angle) * 0.62);
     flameTip.rotation.z = Math.sin(angle) * 0.35;
     body.add(flameTip);
@@ -929,7 +975,7 @@ export function createHina(): CreatureRig {
     legs.push(hip);
   });
 
-  return finalizeRig({ group, body, head, armLeft, armRight, legs, heightMeters: 2 });
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, elbows, heightMeters: 2 });
 }
 
 // --- Factories by model key (data/enemies.ts + data/bosses.ts) -------

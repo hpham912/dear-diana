@@ -3,6 +3,7 @@
 // Run: npx esbuild tests/combat-logic.test.ts --bundle --platform=node
 //        --format=esm --outfile=/tmp/combat-test.mjs && node /tmp/combat-test.mjs
 import { enemyById } from '../src/data/enemies';
+import { combatContactSfx, isMetallicSfx, sfxById } from '../src/data/audio';
 import {
   DEFENSE,
   applyDefenseResolution,
@@ -220,7 +221,7 @@ const hero = { x: 0, z: 0, alive: true };
 // --- Defense: dodge / block / deflect / perilous / posture
 {
   const hit = (overrides: Partial<Parameters<typeof resolveIncomingHit>[1]> = {}) => ({
-    amount: 40, perilous: false, deflectable: true,
+    amount: 40, perilous: false, deflectable: true, weaponKind: 'metal-blade' as const,
     sourceName: 'test', attackerAgentId: 1, attackerIsBoss: true,
     ...overrides,
   });
@@ -298,6 +299,40 @@ const hero = { x: 0, z: 0, alive: true };
   check('every combo branch has its OWN animation', new Set(animIds).size === animIds.length);
   const trailColors = COMBO_TREE.map((move) => move.trailColorHex);
   check('combo trails mostly distinct', new Set(trailColors).size >= COMBO_TREE.length - 2);
+}
+
+// --- Combat audio rule: metal only sword-vs-sword
+{
+  check('miss is whoosh only', combatContactSfx('miss') === 'sword-light'
+    && sfxById('sword-light').recipe === 'noise-sweep');
+  check('flesh hit is slash-tear, not metal',
+    combatContactSfx('flesh-light') === 'impact-flesh'
+    && combatContactSfx('flesh-heavy') === 'impact-flesh-heavy'
+    && sfxById('impact-flesh').recipe === 'slash-tear'
+    && sfxById('impact-flesh-heavy').recipe === 'slash-tear'
+    && !isMetallicSfx('impact-flesh') && !isMetallicSfx('impact-flesh-heavy'));
+  check('deflect metal blade clangs, claw thuds',
+    combatContactSfx('deflect', 'metal-blade') === 'deflect-clang'
+    && combatContactSfx('deflect', 'natural') === 'deflect-thud'
+    && combatContactSfx('deflect', 'blunt') === 'deflect-thud'
+    && combatContactSfx('deflect', 'magic') === 'deflect-thud');
+  check('block metal blade clanks, everything else thuds',
+    combatContactSfx('block', 'metal-blade') === 'block-clank'
+    && combatContactSfx('block', 'natural') === 'block-thud'
+    && combatContactSfx('block', 'projectile') === 'block-thud'
+    && combatContactSfx('block', 'environment') === 'block-thud');
+  check('only bandit slash is a metal-blade enemy move',
+    enemyById('hooded-bandit').moves.some((move) => move.weaponKind === 'metal-blade')
+    && enemyById('gaunt-wolf').moves.every((move) => move.weaponKind !== 'metal-blade')
+    && enemyById('oni-imp').moves.every((move) => move.weaponKind !== 'metal-blade')
+    && enemyById('drowned-farmer').moves.every((move) => move.weaponKind !== 'metal-blade'));
+  check('Daigo blades metal, kick/crossbow not sword-on-sword',
+    movesetForBoss('captain-daigo').moves.filter((move) => move.weaponKind === 'metal-blade').length === 2
+    && movesetForBoss('kiba-alpha').moves.every((move) => move.weaponKind !== 'metal-blade'));
+  check('poise/guard/posture breaks are dull thumps',
+    sfxById('poise-break').recipe === 'thump'
+    && sfxById('guard-break').recipe === 'thump'
+    && sfxById('posture-break').recipe === 'thump');
 }
 
 console.log(`\nAll ${passed} checks passed.`);

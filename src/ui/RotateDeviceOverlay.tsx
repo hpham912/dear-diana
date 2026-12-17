@@ -1,0 +1,91 @@
+import { useEffect, useState } from 'react';
+import { COPY } from './translations';
+
+// Dear Diana is landscape-first (Diablo framing + two-thumb controls).
+// Native builds lock orientation (see capacitor.config.ts); on the web
+// the manifest requests landscape and this overlay covers portrait
+// phones/tablets until the device is rotated. Desktop windows are left
+// alone — a narrow browser window is not a phone held upright.
+const PORTRAIT_PHONE_QUERY = '(orientation: portrait) and (max-width: 900px)';
+
+function isPortraitPhone(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia(PORTRAIT_PHONE_QUERY).matches;
+}
+
+export function RotateDeviceOverlay() {
+  const [visible, setVisible] = useState<boolean>(isPortraitPhone);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia(PORTRAIT_PHONE_QUERY);
+    const updateVisibility = (): void => setVisible(mediaQuery.matches);
+    updateVisibility();
+    mediaQuery.addEventListener('change', updateVisibility);
+    window.addEventListener('resize', updateVisibility);
+    window.addEventListener('orientationchange', updateVisibility);
+    return () => {
+      mediaQuery.removeEventListener('change', updateVisibility);
+      window.removeEventListener('resize', updateVisibility);
+      window.removeEventListener('orientationchange', updateVisibility);
+    };
+  }, []);
+
+  if (!visible) {
+    return null;
+  }
+
+  // Best effort: fullscreen + orientation lock where the browser
+  // allows it (Android Chrome). iOS Safari ignores both — the overlay
+  // simply stays until the player physically rotates the phone.
+  async function handleLockLandscape(): Promise<void> {
+    try {
+      await document.documentElement.requestFullscreen();
+    } catch {
+      // Fullscreen denied (iframe / iOS): rotation still works.
+    }
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (orientationType: string) => Promise<void>;
+      };
+      await orientation.lock?.('landscape');
+    } catch {
+      // Lock unsupported: the prompt remains the fallback.
+    }
+  }
+
+  return (
+    <div
+      role="alertdialog"
+      aria-label={COPY.rotateTitle}
+      className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#07100b]/96 px-8 text-center backdrop-blur-sm"
+    >
+      <svg
+        width="72"
+        height="72"
+        viewBox="0 0 72 72"
+        fill="none"
+        aria-hidden="true"
+        className="rotate-device-icon text-emerald-300"
+      >
+        <rect x="24" y="8" width="24" height="48" rx="5" stroke="currentColor" strokeWidth="3" />
+        <line x1="31" y1="49" x2="41" y2="49" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+        <path
+          d="M14 22a26 26 0 0 1 12-10"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
+        <path d="M26 4v9h-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <h1 className="mt-5 text-2xl font-black tracking-wide text-stone-100">{COPY.rotateTitle}</h1>
+      <p className="mt-2 max-w-xs text-sm leading-relaxed text-stone-300">{COPY.rotateBody}</p>
+      <p className="mt-1 max-w-xs text-sm leading-relaxed text-emerald-200/90">{COPY.rotateBodyVi}</p>
+      <button
+        type="button"
+        onClick={handleLockLandscape}
+        className="mt-6 rounded-full border border-emerald-400/50 bg-emerald-900/80 px-5 py-2.5 text-sm font-black tracking-wide text-emerald-50 active:bg-emerald-800"
+      >
+        {COPY.rotateButton}
+      </button>
+    </div>
+  );
+}

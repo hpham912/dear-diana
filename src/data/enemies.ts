@@ -22,10 +22,25 @@ export type MoveKind =
   | 'armor' // defensive stance: heavy damage reduction for a while
   | 'howl'; // buff/roar: speeds up self + nearby allies
 
+// What physically reaches the hero. Audio rule (Hoang): metallic
+// clink/clank ONLY for metal-blade vs the hero's katana/shield on a
+// block/deflect/parry. Claws, teeth, clubs, roots, spirit and
+// projectiles must never ring like sword-on-sword.
+export type WeaponKind =
+  | 'metal-blade'
+  | 'natural'
+  | 'blunt'
+  | 'projectile'
+  | 'magic'
+  | 'environment';
+
 export interface CombatMoveDefinition {
   id: string;
   name: string;
   kind: MoveKind;
+  // Defaults to natural/blunt by move kind in combat.ts; set
+  // 'metal-blade' only for an actual sword/knife swung in melee.
+  weaponKind?: WeaponKind;
   // Windup before the strike lands — the dodge window. A telegraph
   // (ring/line/flash) shows for exactly this long.
   telegraphSeconds: number;
@@ -204,6 +219,7 @@ export const ACT1_ENEMIES: EnemyDefinition[] = [
         id: 'bandit-slash-combo',
         name: 'Slash Combo',
         kind: 'melee-arc',
+        weaponKind: 'metal-blade',
         telegraphSeconds: 0.32,
         activeSeconds: 0.55,
         recoverySeconds: 0.7,
@@ -218,6 +234,7 @@ export const ACT1_ENEMIES: EnemyDefinition[] = [
         id: 'bandit-throwing-knife',
         name: 'Throwing Knife',
         kind: 'projectile',
+        weaponKind: 'projectile',
         telegraphSeconds: 0.45,
         activeSeconds: 0.2,
         recoverySeconds: 0.5,

@@ -61,7 +61,7 @@ const torchLight = new THREE.PointLight(0xff9a3c, 9, 10, 1.9);
 torchLight.position.set(2.4, 2.1, 1.4);
 scene.add(torchLight);
 
-const rimLight = new THREE.DirectionalLight(0x35a06c, 2.2);
+const rimLight = new THREE.DirectionalLight(0x7d99a8, 2.0);
 rimLight.position.set(-6, 4.5, -7);
 scene.add(rimLight);
 scene.add(rimLight.target);
@@ -122,9 +122,9 @@ if (isEndgame) {
   equip('helmet-horned');
   equip('cape-tattered');
 } else {
-  equip('katana-chipped');
-  equip('shield-round');
-  equip('armor-darksteel');
+  equip('katana-plain');
+  equip('shield-battered');
+  equip('armor-ronin-worn');
   equip('cape-tattered');
 }
 

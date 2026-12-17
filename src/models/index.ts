@@ -6,6 +6,7 @@ export { ball, box, cone, cylinder, limb, plate, spike, taperedBox, torus, group
 export { createHero, type HeroRig } from './characters/hero';
 
 export {
+  createKatanaPlain,
   createKatanaChipped,
   createKatanaEmber,
   createKatanaRootfang,
@@ -20,9 +21,9 @@ export {
   createHelmetBellwarden,
   createShieldStag,
 } from './equipment/legendary';
-export { createShieldRound, createShieldWood, createShieldTower } from './equipment/shields';
+export { createShieldBattered, createShieldRound, createShieldWood, createShieldTower } from './equipment/shields';
 export { createHelmetCap, createHelmetHorned } from './equipment/helmets';
-export { createArmorDarksteel, createArmorLeather, createArmorPlate } from './equipment/armors';
+export { createArmorDarksteel, createArmorLeather, createArmorPlate, createArmorRoninWorn } from './equipment/armors';
 export { createCapeTattered } from './equipment/capes';
 export {
   EQUIPMENT_MODELS,

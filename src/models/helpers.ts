@@ -111,8 +111,8 @@ export function ball(
   paletteKey: PaletteKey,
   position: [number, number, number] = [0, 0, 0],
   finish: MaterialFinish = 'matte',
-  widthSegments = 7,
-  heightSegments = 5,
+  widthSegments = 9,
+  heightSegments = 7,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(1, widthSegments, heightSegments),
@@ -227,7 +227,7 @@ export function limb(
     new THREE.Vector2(radiusBottom * 0.78, -halfLength),
     new THREE.Vector2(0.001, -halfLength),
   ];
-  const geometry = new THREE.LatheGeometry(profile, 9);
+  const geometry = new THREE.LatheGeometry(profile, 11);
   const mesh = new THREE.Mesh(geometry, material(paletteKey, finish));
   mesh.scale.z = 0.88;
   mesh.position.set(position[0], position[1], position[2]);

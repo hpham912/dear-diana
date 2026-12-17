@@ -6,8 +6,8 @@ import { createBrokenPillar, createRock, createStonePillar, createTorch } from '
 export const act2Crypt: ActSceneConfig = {
   id: 'act2-crypt',
   fogColor: 0x101114,
-  fogNear: 8,
-  fogFar: 27,
+  fogNear: 21,
+  fogFar: 48,
   groundColor: 0x2c2e33,
   hemisphereSkyColor: 0x4a4f58,
   hemisphereGroundColor: 0x17181c,

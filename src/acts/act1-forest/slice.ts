@@ -162,7 +162,7 @@ export const SLICE_NPCS: SliceNpcPlacement[] = [
     facingRadians: Math.PI + 0.4,
     figure: { robePalette: 'clothGreenDark', accentPalette: 'goldDull', hatStyle: 'none', staff: true, scaleFactor: 0.96 },
     lines: [
-      'Renjiro. You came home to a cold hearth. I am sorry, boy. Your wife breathes, but she does not wake — whatever took Diana left her spirit on the other side of the Gate.',
+      'Renjiro. The army\'s best blade, come home to a cold hearth. I am sorry, boy. Your wife breathes, but she does not wake — whatever took Diana left her spirit on the other side of the Gate.',
       'Diana vanished three nights ago. No kidnapper was seen — only wolf tracks that walk like men, and every lantern on the bridge road gone dark.',
       'Clear the Old Bridge first. If the village cannot trade, it starves before winter — and whatever took her crossed that bridge. Take the north road through the torii.',
     ],
@@ -190,7 +190,7 @@ export const SLICE_NPCS: SliceNpcPlacement[] = [
     facingRadians: -0.6,
     figure: { robePalette: 'clothDark', accentPalette: 'bloodRed', hatStyle: 'topknot', apron: true, scaleFactor: 1.04 },
     lines: [
-      'Steel remembers. So do I. Your katana edge is chipped, but it will hold.',
+      'Steel remembers. So do I. I shod horses for your unit, Captain — half the valley\'s veterans still tell stories of you. Your katana edge is chipped, but it will hold.',
       'My apprentice Tetsu ran off to forge for Daigo\'s deserters — for pay, the fool. If your road takes you past their camp, find out if he chose it... or if they chose for him.',
     ],
     linesAfter: ['Find Tetsu. Bring him home, or bring me his answer. Either way, I need to know.'],
@@ -217,7 +217,7 @@ export const SLICE_NPCS: SliceNpcPlacement[] = [
     figure: { robePalette: 'capeRedDark', accentPalette: 'goldDull', hatStyle: 'bun' },
     lines: [
       'Scratching again last night. Under the inn floor. Diana used to talk to whatever is down there — she said it was lonely.',
-      'Your room is kept, Renjiro. It stays kept until you bring her back through my door.',
+      'Old soldiers passing through still ask after you, Renjiro — the best warrior of the force, hiding in a mountain village. Your room is kept, Renjiro. It stays kept until you bring her back through my door.',
     ],
     linesAfter: ['Eat something before the bridge. Wolves respect a full stomach. Probably.'],
   },
@@ -447,7 +447,7 @@ export function buildAct1Slice(world: THREE.Group): SliceHandles {
     const lantern = createStoneLantern();
     lantern.position.set(lanternX, 0, lanternZ);
     world.add(lantern);
-    lightAnchors.push({ x: lanternX, y: 1.25, z: lanternZ });
+    lightAnchors.push({ x: lanternX, y: 1.25, z: lanternZ, warm: true });
   });
 
   // Fences along the road + village edges (visual bounds).
@@ -618,7 +618,7 @@ export function buildAct1Slice(world: THREE.Group): SliceHandles {
     shrine.position.set(shrineX, 0, shrineZ);
     shrine.rotation.y = shrineX > 0 ? -0.5 : 0.5;
     world.add(shrine);
-    lightAnchors.push({ x: shrineX + 0.55, y: 0.5, z: shrineZ + 0.35 });
+    lightAnchors.push({ x: shrineX + 0.55, y: 0.5, z: shrineZ + 0.35, warm: true });
   });
 
   // Village clutter: banners, cart, well, wood/sack piles, crows.

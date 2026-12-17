@@ -144,7 +144,7 @@ export const BOSS_MOVESETS: BossMoveset[] = [
     phases: STANDARD_PHASES,
     moves: [
       {
-        id: 'daigo-dual-combo', name: 'Dual Slash Combo', kind: 'melee-arc',
+        id: 'daigo-dual-combo', name: 'Dual Slash Combo', kind: 'melee-arc', weaponKind: 'metal-blade',
         telegraphSeconds: 0.35, activeSeconds: 0.9, recoverySeconds: 0.8,
         cooldownSeconds: 3.5, damageMultiplier: 0.8, rangeMeters: 2.3,
         arcDegrees: 120, projectileCount: 3, weight: 3,
@@ -158,7 +158,7 @@ export const BOSS_MOVESETS: BossMoveset[] = [
         description: 'Smoke burst; Daigo reappears behind the hero.',
       },
       {
-        id: 'daigo-crossbow-volley', name: 'Crossbow Volley', kind: 'volley',
+        id: 'daigo-crossbow-volley', name: 'Crossbow Volley', kind: 'volley', weaponKind: 'projectile',
         telegraphSeconds: 0.8, activeSeconds: 0.6, recoverySeconds: 0.8,
         cooldownSeconds: 10, damageMultiplier: 1.1, rangeMeters: 30,
         radiusMeters: 1.3, projectileCount: 5, weight: 2, phase: 1,
@@ -173,7 +173,7 @@ export const BOSS_MOVESETS: BossMoveset[] = [
         description: 'Boot to the chest: low damage, big knockback.',
       },
       {
-        id: 'daigo-iaido-dash', name: 'Deserter Iaido', kind: 'charge', perilous: true,
+        id: 'daigo-iaido-dash', name: 'Deserter Iaido', kind: 'charge', perilous: true, weaponKind: 'metal-blade',
         telegraphSeconds: 0.6, activeSeconds: 0.35, recoverySeconds: 0.9,
         cooldownSeconds: 7, damageMultiplier: 1.6, rangeMeters: 7, minRangeMeters: 2.5,
         radiusMeters: 0.8, weight: 2, phase: 2, punishWindowSeconds: 1.3,

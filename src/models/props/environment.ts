@@ -8,7 +8,8 @@ import { emissiveMaterial, material, PALETTE, type PaletteKey } from '../materia
 // sprites and light pools. Acts pass scatter data (areas + counts);
 // geometry/materials are shared and instanced so phones stay fast.
 // Concept target: dense emerald vegetation, mossy faceted rocks, wet
-// blue-grey stone, green lantern glow, layered fog backdrop.
+// blue-grey stone, warm firelight glow, layered fog backdrop.
+// Green glow is reserved for corruption (see materials.ts).
 
 export type Rng = () => number;
 
@@ -551,7 +552,7 @@ export function createFallenLog(lengthMeters = 2.6): THREE.Group {
   return log;
 }
 
-// Stacked shrine stones with a small offering bowl + green glow.
+// Stacked shrine stones with a small offering bowl + warm candle glow.
 export function createShrineStones(): THREE.Group {
   const shrine = new THREE.Group();
   const stoneSpecs: Array<[number, number, number, number]> = [
@@ -569,7 +570,7 @@ export function createShrineStones(): THREE.Group {
     shrine.add(stone);
   });
   shrine.add(cylinder(0.17, 0.11, 0.09, 8, 'stoneDark', [0.55, 0.05, 0.35])); // offering bowl
-  const offeringGlow = createGlowSprite(PALETTE.lanternGreen, 0.85, 0.4);
+  const offeringGlow = createGlowSprite(PALETTE.firelightAmber, 0.85, 0.42);
   offeringGlow.position.set(0.55, 0.32, 0.35);
   shrine.add(offeringGlow);
   const shimenawa = box(0.85, 0.06, 0.06, 'cordRed', [0, 0.78, 0.3]);
@@ -620,7 +621,7 @@ export function createCrow(): THREE.Group {
   [-0.04, 0.04].forEach((legX) => {
     crow.add(cylinder(0.008, 0.008, 0.09, 4, 'ironDark', [legX, 0.045, 0.02]));
   });
-  const eyeGlow = createGlowSprite(PALETTE.lanternGreen, 0.07, 0.8);
+  const eyeGlow = createGlowSprite(PALETTE.corruptionGreen, 0.07, 0.8);
   eyeGlow.position.set(0.045, 0.26, 0.17);
   crow.add(eyeGlow);
   return crow;
@@ -739,7 +740,7 @@ export function createBackdrop(rng: Rng = seededRng(99)): THREE.Group {
     const roof = cone(tierWidth, 0.85, 4, 'pagodaSilhouette', [0, pagodaY + 1.9, 0]);
     roof.rotation.y = Math.PI / 4;
     pagoda.add(roof);
-    const windowGlow = createGlowSprite(PALETTE.lanternGreen, 0.9, 0.5);
+    const windowGlow = createGlowSprite(PALETTE.firelightAmber, 0.9, 0.5);
     windowGlow.position.set(0, pagodaY + 0.8, tierWidth * 0.34);
     pagoda.add(windowGlow);
     pagodaY += 1.95;

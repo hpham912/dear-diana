@@ -30,6 +30,9 @@ export interface HeroRig {
   equipped: Partial<Record<EquipmentSlot, THREE.Object3D>>;
   equip(slot: EquipmentSlot, model: THREE.Object3D | null): void;
   setMoving(moving: boolean, running?: boolean, sprinting?: boolean): void;
+  // Continuous locomotion speed (m/s): gait blends idle -> walk ->
+  // run -> sprint by speed, no discrete state snap.
+  setMoveSpeed(speedMetersPerSecond: number, sprinting?: boolean): void;
   // Defense + basic animation set (all blended by the smoothing layer).
   playDodge(): boolean;
   setBlocking(blocking: boolean): void;
@@ -76,7 +79,7 @@ const SKILL_DURATIONS: Record<HeroSkillId, number> = {
 // Sculpted head: sphere deformed into a human skull — tapered jaw,
 // flattened back, cheek planes, brow shelf. Not a ball on a neck.
 function sculptedHead(): THREE.Mesh {
-  const geometry = new THREE.SphereGeometry(1, 11, 9);
+  const geometry = new THREE.SphereGeometry(1, 13, 11);
   const positions = geometry.getAttribute('position');
   for (let vertexIndex = 0; vertexIndex < positions.count; vertexIndex += 1) {
     let vertexX = positions.getX(vertexIndex);
@@ -99,7 +102,7 @@ function sculptedHead(): THREE.Mesh {
     if (vertexY > -0.35 && vertexY < -0.05 && Math.abs(vertexX) > 0.55) {
       vertexX *= 0.94;
     }
-    positions.setXYZ(vertexIndex, vertexX * 0.104, vertexY * 0.138, vertexZ * 0.114);
+    positions.setXYZ(vertexIndex, vertexX * 0.098, vertexY * 0.144, vertexZ * 0.11);
   }
   geometry.computeVertexNormals();
   const head = new THREE.Mesh(geometry, material('skinPale'));
@@ -115,7 +118,7 @@ export function createHero(): HeroRig {
   // --- Legs: long, tapered trousers, steel greaves, wrapped boots ---
   function buildLeg(sideSign: number): { hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group } {
     const shin = groupAt([0, -0.5, 0]);
-    shin.add(limb(0.072, 0.048, 0.48, 'clothDark', [0, -0.22, 0], 'cloth', 0.3)); // calf bulge
+    shin.add(limb(0.066, 0.044, 0.48, 'clothDark', [0, -0.22, 0], 'cloth', 0.3)); // calf bulge
     // Greave: shaped steel plate down the front of the shin + side wings.
     const greave = plate(
       [
@@ -138,10 +141,10 @@ export function createHero(): HeroRig {
     shin.add(box(0.125, 0.035, 0.14, 'leatherDark', [0, -0.4, 0], 'cloth'));
     shin.add(box(0.12, 0.03, 0.135, 'leatherBrown', [0, -0.45, 0], 'cloth'));
     // Detail pass 2 greave: center ridge, rivets, ankle lame rows.
-    shin.add(box(0.014, 0.36, 0.014, 'silver', [0, -0.22, 0.088], 'polished'));
+    shin.add(box(0.014, 0.36, 0.014, 'iron', [0, -0.22, 0.088], 'metal'));
     [-0.08, -0.2, -0.32].forEach((rivetY) => {
-      shin.add(ball(0.009, 0.009, 0.009, 'goldDull', [0.038, rivetY, 0.082], 'metal', 5, 4));
-      shin.add(ball(0.009, 0.009, 0.009, 'goldDull', [-0.038, rivetY, 0.082], 'metal', 5, 4));
+      shin.add(ball(0.009, 0.009, 0.009, 'ironDark', [0.038, rivetY, 0.082], 'metal', 5, 4));
+      shin.add(ball(0.009, 0.009, 0.009, 'ironDark', [-0.038, rivetY, 0.082], 'metal', 5, 4));
     });
     [-0.42, -0.465].forEach((lameY) => {
       shin.add(box(0.115, 0.022, 0.02, 'steelDark', [0, lameY, 0.068], 'metal'));
@@ -168,8 +171,8 @@ export function createHero(): HeroRig {
     ankle.add(bootToe);
     ankle.add(taperedBox(0.11, 0.12, 0.135, 0.145, 0.1, 'leatherDark', [0, -0.03, -0.01], 'cloth'));
 
-    const hip = groupAt([0.13 * sideSign, 1.04, 0]);
-    hip.add(limb(0.095, 0.068, 0.54, 'clothGreenDark', [0, -0.25, 0], 'cloth', 0.22)); // thigh
+    const hip = groupAt([0.115 * sideSign, 1.04, 0]);
+    hip.add(limb(0.088, 0.062, 0.54, 'clothGreenDark', [0, -0.25, 0], 'cloth', 0.22)); // thigh
     // Thigh wrap + knee cop.
     hip.add(cylinder(0.082, 0.078, 0.04, 9, 'leatherDark', [0, -0.38, 0], 'cloth'));
     hip.add(ball(0.075, 0.07, 0.06, 'steelDark', [0, -0.5, 0.055], 'metal'));
@@ -180,10 +183,10 @@ export function createHero(): HeroRig {
       kneeWing.scale.x = wingSign;
       hip.add(kneeWing);
     });
-    hip.add(ball(0.02, 0.02, 0.02, 'goldDull', [0, -0.5, 0.115], 'metal', 6, 5));
+    hip.add(ball(0.02, 0.02, 0.02, 'ironDark', [0, -0.5, 0.115], 'metal', 6, 5));
     hip.add(shin);
     // Heroic stance: feet planted apart.
-    hip.rotation.z = -0.11 * sideSign;
+    hip.rotation.z = -0.07 * sideSign;
     body.add(hip);
     return { hip, knee: shin, ankle };
   }
@@ -193,22 +196,22 @@ export function createHero(): HeroRig {
   // --- Torso (waist pivot so attacks can twist) ---
   const torso = groupAt([0, 1.06, 0]);
   body.add(torso);
-  const pelvis = cylinder(0.175, 0.165, 0.22, 10, 'clothDark', [0, 0.03, 0], 'cloth');
+  const pelvis = cylinder(0.165, 0.155, 0.22, 11, 'clothDark', [0, 0.03, 0], 'cloth');
   pelvis.scale.set(1, 1, 0.72);
   torso.add(pelvis);
-  const waist = cylinder(0.155, 0.17, 0.2, 10, 'clothGreenDark', [0, 0.17, 0], 'cloth');
+  const waist = cylinder(0.145, 0.16, 0.2, 11, 'clothGreenDark', [0, 0.17, 0], 'cloth');
   waist.scale.set(1, 1, 0.7);
   torso.add(waist); // narrow waist
   // Under-tunic chest (mostly covered by armor, shows at neck/arms).
-  const chestUnder = cylinder(0.235, 0.165, 0.44, 11, 'clothGreenDark', [0, 0.42, 0], 'cloth');
+  const chestUnder = cylinder(0.22, 0.155, 0.44, 12, 'clothGreenDark', [0, 0.42, 0], 'cloth');
   chestUnder.scale.set(1, 1, 0.62);
   torso.add(chestUnder);
   // Trapezius slope from neck to shoulders.
-  const trapezius = cylinder(0.09, 0.23, 0.16, 10, 'clothGreenDark', [0, 0.6, -0.01], 'cloth');
+  const trapezius = cylinder(0.085, 0.21, 0.16, 11, 'clothGreenDark', [0, 0.6, -0.01], 'cloth');
   trapezius.scale.set(1.25, 1, 0.62);
   torso.add(trapezius);
   // Crossed collar V at the neck, cream trim — samurai under-layer.
-  const collarLeft = box(0.05, 0.2, 0.02, 'bone', [-0.055, 0.6, 0.125], 'cloth');
+  const collarLeft = box(0.05, 0.2, 0.02, 'clothFaded', [-0.055, 0.6, 0.125], 'cloth');
   collarLeft.rotation.z = 0.5;
   const collarRight = box(0.05, 0.2, 0.02, 'clothDark', [0.055, 0.6, 0.128], 'cloth');
   collarRight.rotation.z = -0.5;
@@ -220,30 +223,30 @@ export function createHero(): HeroRig {
   torso.add(chestStrap);
   for (let rivetIndex = 0; rivetIndex < 4; rivetIndex += 1) {
     torso.add(
-      ball(0.011, 0.011, 0.011, 'goldDull',
+      ball(0.011, 0.011, 0.011, 'ironDark',
         [-0.1 + rivetIndex * 0.075, 0.52 - rivetIndex * 0.13, 0.168], 'metal', 5, 4),
     );
   }
   [0.06, 0.13].forEach((wrapY) => {
-    const obiWrap = torus(0.175, 0.016, 'emeraldDeep', [0, wrapY, 0], 'cloth');
+    const obiWrap = torus(0.165, 0.016, 'leatherDark', [0, wrapY, 0], 'cloth');
     obiWrap.rotation.x = Math.PI / 2;
     obiWrap.scale.set(1, 0.72, 1);
     torso.add(obiWrap);
   });
   [-0.06, 0.02].forEach((stripX, stripIndex) => {
-    const sashStrip = box(0.045, 0.3, 0.012, 'emerald', [stripX, -0.08, 0.15], 'cloth');
+    const sashStrip = box(0.045, 0.3, 0.012, 'clothFaded', [stripX, -0.08, 0.15], 'cloth');
     sashStrip.rotation.z = (stripIndex === 0 ? 0.1 : -0.06);
     torso.add(sashStrip);
-    torso.add(cone(0.02, 0.07, 4, 'goldDull', [stripX, -0.26, 0.15], 'cloth'));
+    torso.add(cone(0.02, 0.07, 4, 'leatherDark', [stripX, -0.26, 0.15], 'cloth'));
   });
   // Scabbard (saya) angled at the left hip, cord wrap + metal tip.
   const scabbard = groupAt([-0.24, 0.02, 0.02]);
   const scabbardBody = cylinder(0.028, 0.022, 0.78, 7, 'leatherDark', [0, -0.3, 0], 'matte');
   scabbard.add(scabbardBody);
-  scabbard.add(cylinder(0.036, 0.036, 0.05, 8, 'goldDull', [0, 0.1, 0], 'metal'));
+  scabbard.add(cylinder(0.036, 0.036, 0.05, 8, 'ironDark', [0, 0.1, 0], 'metal'));
   scabbard.add(cone(0.024, 0.09, 6, 'steelDark', [0, -0.72, 0], 'metal'));
   [0.02, -0.14, -0.3].forEach((wrapY) => {
-    const cordWrap = torus(0.032, 0.008, 'emerald', [0, wrapY, 0], 'cloth');
+    const cordWrap = torus(0.032, 0.008, 'leatherDark', [0, wrapY, 0], 'cloth');
     cordWrap.rotation.x = Math.PI / 2;
     scabbard.add(cordWrap);
   });
@@ -257,7 +260,7 @@ export function createHero(): HeroRig {
   torso.add(backAttach);
 
   // --- Head: scarred face, beard, topknot with emerald tie ---
-  const headGroup = groupAt([0, 0.6, 0]);
+  const headGroup = groupAt([0, 0.62, 0]);
   torso.add(headGroup);
   headGroup.add(limb(0.052, 0.068, 0.16, 'skinShadow', [0, 0.03, 0], 'matte', 0.05)); // neck
   const headCenterY = 0.18;
@@ -386,7 +389,7 @@ export function createHero(): HeroRig {
   // panels, chin point, strand clumps with grey weathering.
   const beardVolume = plate(
     [[-0.082, 0.045], [0.082, 0.045], [0.072, -0.05], [0.038, -0.13], [0, -0.155], [-0.038, -0.13], [-0.072, -0.05]],
-    0.055, 'hairBlack', [0, headCenterY - 0.135, 0.135], 'cloth',
+    0.04, 'hairBlack', [0, headCenterY - 0.135, 0.115], 'cloth',
   );
   beardVolume.rotation.x = 0.1;
   headGroup.add(beardVolume);
@@ -402,7 +405,7 @@ export function createHero(): HeroRig {
     const clumpX = -0.056 + clumpIndex * 0.014;
     const clumpLength = 0.19 + (clumpIndex % 3) * 0.05 - Math.abs(clumpIndex - 4) * 0.01;
     const clump = cone(0.015, clumpLength, 4, clumpIndex % 2 === 1 ? 'hairGrey' : 'hairBlack',
-      [clumpX, headCenterY - 0.27 - clumpLength * 0.2, 0.185 - Math.abs(clumpIndex - 4) * 0.006], 'cloth');
+      [clumpX, headCenterY - 0.27 - clumpLength * 0.2, 0.16 - Math.abs(clumpIndex - 4) * 0.006], 'cloth');
     clump.rotation.x = Math.PI - 0.12;
     clump.rotation.z = (clumpIndex - 4) * 0.06;
     headGroup.add(clump);
@@ -424,7 +427,7 @@ export function createHero(): HeroRig {
   // Adam's apple + neck tendons.
   headGroup.add(ball(0.02, 0.024, 0.018, 'skinShadow', [0, headCenterY - 0.185, 0.055], 'matte', 6, 5));
   // Hair: swept-back cap, loose front strands, topknot.
-  const hairCap = ball(0.114, 0.13, 0.122, 'hairBlack', [0, headCenterY + 0.045, -0.026], 'cloth', 9, 7);
+  const hairCap = ball(0.108, 0.126, 0.116, 'hairBlack', [0, headCenterY + 0.045, -0.026], 'cloth', 9, 7);
   headGroup.add(hairCap);
   headGroup.add(taperedBox(0.19, 0.16, 0.1, 0.08, 0.22, 'hairBlack', [0, headCenterY - 0.02, -0.085], 'cloth')); // back hair
   const topknot = groupAt([0, headCenterY + 0.155, -0.045]);
@@ -440,11 +443,11 @@ export function createHero(): HeroRig {
     topknot.add(hairSpike);
   });
   // Emerald tie + hanging ribbons.
-  const tie = torus(0.042, 0.014, 'emeraldBright', [0, 0.045, -0.028], 'cloth');
+  const tie = torus(0.042, 0.014, 'cordRed', [0, 0.045, -0.028], 'cloth');
   tie.rotation.x = Math.PI / 2 - 0.5;
   topknot.add(tie);
   [-1, 1].forEach((sideSign) => {
-    const ribbon = box(0.028, 0.11, 0.008, 'emerald', [0.04 * sideSign, -0.01, -0.055], 'cloth');
+    const ribbon = box(0.028, 0.11, 0.008, 'clothFaded', [0.04 * sideSign, -0.01, -0.055], 'cloth');
     ribbon.rotation.z = 0.35 * sideSign;
     topknot.add(ribbon);
   });
@@ -465,7 +468,7 @@ export function createHero(): HeroRig {
   function buildArm(sideSign: number): { shoulder: THREE.Group; elbow: THREE.Group; hand: THREE.Group } {
     const hand = groupAt([0, -0.36, 0]);
     const elbow = groupAt([0, -0.37, 0]);
-    elbow.add(limb(0.062, 0.045, 0.38, 'clothDark', [0, -0.17, 0], 'cloth', 0.28)); // forearm
+    elbow.add(limb(0.056, 0.041, 0.38, 'clothDark', [0, -0.17, 0], 'cloth', 0.28)); // forearm
     // Bracer: steel shell on the outer forearm + leather straps.
     const bracer = plate(
       [
@@ -485,9 +488,9 @@ export function createHero(): HeroRig {
     elbow.add(box(0.125, 0.035, 0.14, 'leatherDark', [0, -0.05, 0], 'cloth'));
     elbow.add(box(0.11, 0.035, 0.125, 'leatherDark', [0, -0.29, 0], 'cloth'));
     // Hand: palm + curled fingers around the grip.
-    elbow.add(ball(0.042, 0.055, 0.048, 'skinPale', [0, -0.39, 0.005], 'matte', 7, 6)); // palm
+    elbow.add(ball(0.038, 0.058, 0.044, 'skinPale', [0, -0.39, 0.005], 'matte', 7, 6)); // palm
     [-0.027, -0.009, 0.009, 0.027].forEach((fingerX) => {
-      const finger = limb(0.011, 0.009, 0.075, 'skinShadow', [fingerX, -0.435, 0.038], 'matte', 0.05);
+      const finger = limb(0.0095, 0.0075, 0.085, 'skinShadow', [fingerX, -0.435, 0.038], 'matte', 0.05);
       finger.rotation.x = 1.15; // curled around the grip
       elbow.add(finger);
     });
@@ -505,9 +508,9 @@ export function createHero(): HeroRig {
     });
     elbow.add(hand);
 
-    const shoulder = groupAt([0.29 * sideSign, 0.5, 0]);
-    shoulder.add(limb(0.082, 0.06, 0.4, 'clothGreenDark', [0, -0.18, 0], 'cloth', 0.24)); // upper arm
-    shoulder.add(ball(0.085, 0.08, 0.09, 'clothGreenDark', [0.01 * sideSign, -0.02, 0], 'cloth'));
+    const shoulder = groupAt([0.27 * sideSign, 0.5, 0]);
+    shoulder.add(limb(0.076, 0.055, 0.4, 'clothGreenDark', [0, -0.18, 0], 'cloth', 0.24)); // upper arm
+    shoulder.add(ball(0.078, 0.076, 0.084, 'clothGreenDark', [0.01 * sideSign, -0.02, 0], 'cloth'));
     shoulder.add(cylinder(0.068, 0.064, 0.04, 9, 'leatherDark', [0, -0.3, 0], 'cloth')); // sleeve strap
     shoulder.add(elbow);
     torso.add(shoulder);
@@ -531,6 +534,17 @@ export function createHero(): HeroRig {
 
   let animationState: HeroAnimationState = 'idle';
   let sprinting = false;
+  let targetMoveSpeed = 0;
+  let locomotionSpeed = 0;
+  let locomotionAcceleration = 0;
+  // Captured pose at an action's start; the first ~0.15s crossfades
+  // from it into anticipation so combos never snap between poses.
+  let poseBlendFrom: {
+    rotations: THREE.Euler[];
+    bodyPosition: THREE.Vector3;
+    elapsedSeconds: number;
+    durationSeconds: number;
+  } | null = null;
   let blocking = false;
   let dodgeElapsedSeconds = Number.POSITIVE_INFINITY;
   let deflectElapsedSeconds = Number.POSITIVE_INFINITY;
@@ -625,10 +639,28 @@ export function createHero(): HeroRig {
   }
 
   function setMoving(moving: boolean, running = false, nextSprinting = false): void {
+    // Compatibility for intro/screenshot harness: map the old
+    // discrete states onto the continuous speed anchors.
+    setMoveSpeed(moving ? (nextSprinting ? 7.2 : running ? 4.2 : 1.8) : 0, nextSprinting);
+  }
+
+  function setMoveSpeed(speedMetersPerSecond: number, nextSprinting = false): void {
     sprinting = nextSprinting;
+    targetMoveSpeed = Math.max(0, speedMetersPerSecond);
     if (animationState !== 'attack') {
-      animationState = moving ? (running || nextSprinting ? 'run' : 'walk') : 'idle';
+      animationState =
+        targetMoveSpeed < 0.15 ? 'idle' : targetMoveSpeed < 3 ? 'walk' : 'run';
     }
+  }
+
+  function capturePoseBlend(durationSeconds: number): void {
+    if (smoothJoints.length === 0) return;
+    poseBlendFrom = {
+      rotations: smoothJoints.map((joint) => joint.rotation.clone()),
+      bodyPosition: body.position.clone(),
+      elapsedSeconds: 0,
+      durationSeconds,
+    };
   }
 
   function playDodge(): boolean {
@@ -679,6 +711,7 @@ export function createHero(): HeroRig {
   }
   function playComboMove(style: ComboAnimId, trailColorHex = 0xdfe8dd): boolean {
     if (activeSkill || charging || deathElapsedSeconds < 10) return false;
+    capturePoseBlend(0.16);
     comboMove = { style, elapsedSeconds: 0 };
     comboTrailMaterial.color.setHex(trailColorHex);
     animationState = 'attack';
@@ -691,6 +724,7 @@ export function createHero(): HeroRig {
     }
     // Chain combo steps if pressed again inside the combo window.
     comboStep = elapsedSeconds < comboWindowExpiresAt ? (comboStep + 1) % 3 : 0;
+    capturePoseBlend(0.14);
     attackElapsedSeconds = 0;
     animationState = 'attack';
     return comboStep;
@@ -700,6 +734,7 @@ export function createHero(): HeroRig {
     if (activeSkill || charging || heavyElapsedSeconds < HEAVY_DURATION_SECONDS) {
       return false;
     }
+    capturePoseBlend(0.14);
     charging = true;
     chargeElapsedSeconds = 0;
     animationState = 'attack';
@@ -714,6 +749,7 @@ export function createHero(): HeroRig {
     charging = false;
     chargeRing.visible = false;
     heavyChargeFraction = Math.max(0, Math.min(1, chargeFraction));
+    capturePoseBlend(0.1);
     heavyElapsedSeconds = 0;
     animationState = 'attack';
     return true;
@@ -740,6 +776,7 @@ export function createHero(): HeroRig {
     ) {
       return false;
     }
+    capturePoseBlend(0.18);
     activeSkill = {
       id: skillId,
       elapsedSeconds: 0,
@@ -755,6 +792,7 @@ export function createHero(): HeroRig {
     }
     charging = false;
     chargeRing.visible = false;
+    capturePoseBlend(0.2);
     activeFinisher = { style, elapsedSeconds: 0, durationSeconds };
     animationState = 'attack';
     return true;
@@ -790,45 +828,94 @@ export function createHero(): HeroRig {
     return keys[keys.length - 1][1];
   }
 
+  // Speed-blended gait anchors: idle / walk / run / sprint are
+  // distinct in stride, cadence, lean, arm pump, knee lift and bob,
+  // and every value interpolates continuously between them.
+  interface GaitParameters {
+    stride: number;
+    cadence: number;
+    lean: number;
+    armSwing: number;
+    elbowBase: number;
+    kneeLift: number;
+    bob: number;
+    torsoTwist: number;
+  }
+  const GAIT_ANCHORS: Array<{ speed: number; gait: GaitParameters }> = [
+    { speed: 0, gait: { stride: 0, cadence: 0, lean: 0.02, armSwing: 0, elbowBase: -0.6, kneeLift: 0, bob: 0, torsoTwist: 0 } },
+    { speed: 1.8, gait: { stride: 0.58, cadence: 7.6, lean: 0.08, armSwing: 0.48, elbowBase: -0.78, kneeLift: 1.0, bob: 0.035, torsoTwist: 0.1 } },
+    { speed: 4.2, gait: { stride: 0.92, cadence: 11.2, lean: 0.2, armSwing: 0.84, elbowBase: -1.22, kneeLift: 1.65, bob: 0.07, torsoTwist: 0.17 } },
+    { speed: 7.2, gait: { stride: 1.12, cadence: 13.8, lean: 0.32, armSwing: 1.02, elbowBase: -1.38, kneeLift: 2.0, bob: 0.095, torsoTwist: 0.21 } },
+  ];
+  function gaitForSpeed(speed: number): GaitParameters {
+    const clamped = Math.max(0, Math.min(7.2, speed));
+    for (let index = 1; index < GAIT_ANCHORS.length; index += 1) {
+      const upper = GAIT_ANCHORS[index];
+      if (clamped <= upper.speed) {
+        const lower = GAIT_ANCHORS[index - 1];
+        const local = (clamped - lower.speed) / Math.max(upper.speed - lower.speed, 0.0001);
+        const eased = local * local * (3 - 2 * local);
+        const mix = (from: number, to: number): number => from + (to - from) * eased;
+        return {
+          stride: mix(lower.gait.stride, upper.gait.stride),
+          cadence: mix(lower.gait.cadence, upper.gait.cadence),
+          lean: mix(lower.gait.lean, upper.gait.lean),
+          armSwing: mix(lower.gait.armSwing, upper.gait.armSwing),
+          elbowBase: mix(lower.gait.elbowBase, upper.gait.elbowBase),
+          kneeLift: mix(lower.gait.kneeLift, upper.gait.kneeLift),
+          bob: mix(lower.gait.bob, upper.gait.bob),
+          torsoTwist: mix(lower.gait.torsoTwist, upper.gait.torsoTwist),
+        };
+      }
+    }
+    return GAIT_ANCHORS[GAIT_ANCHORS.length - 1].gait;
+  }
+
   // One katana swing, full body. Step 0 diagonal cut, 1 backhand return,
   // 2 overhead finisher with a lunge. Windup -> strike -> follow-through.
   function poseSlashStep(step: number, progress: number): void {
     const windup = step === 1 ? -1 : 1;
     armRight.shoulder.rotation.x = track(progress, [
       [0, IDLE_RIGHT_SHOULDER.x],
-      [0.32, step === 2 ? -2.7 : -2.1],
+      [0.38, step === 2 ? -2.7 : -2.1],
       [0.58, step === 2 ? 0.95 : 0.75],
+      [0.74, step === 2 ? 1.02 : 0.82],
       [1, IDLE_RIGHT_SHOULDER.x],
     ]);
     armRight.shoulder.rotation.z = track(progress, [
       [0, IDLE_RIGHT_SHOULDER.z],
-      [0.32, 0.55 * windup],
+      [0.38, 0.55 * windup],
       [0.58, -0.45 * windup],
+      [0.74, -0.52 * windup],
       [1, IDLE_RIGHT_SHOULDER.z],
     ]);
     armRight.elbow.rotation.x = track(progress, [
       [0, -0.22],
-      [0.32, -0.95],
+      [0.38, -0.95],
       [0.58, -0.05],
+      [0.74, -0.02],
       [1, -0.22],
     ]);
     torso.rotation.y = track(progress, [
       [0, 0.06],
-      [0.32, 0.45 * windup],
-      [0.58, -0.42 * windup],
+      [0.38, 0.48 * windup],
+      [0.58, -0.46 * windup],
+      [0.74, -0.52 * windup],
       [1, 0.06],
     ]);
     torso.rotation.x = track(progress, [
       [0, 0.02],
-      [0.32, -0.06],
+      [0.38, -0.08],
       [0.58, step === 2 ? 0.34 : 0.2],
+      [0.74, step === 2 ? 0.38 : 0.24],
       [1, 0.02],
     ]);
     // Legs drive the cut: front knee bends, back leg extends, lunge on 3rd.
     const drive = track(progress, [
       [0, 0],
-      [0.32, 0.3],
+      [0.38, -0.18],
       [0.58, 1],
+      [0.74, 1.08],
       [1, 0],
     ]);
     legLeft.hip.rotation.x = -0.25 - drive * 0.35;
@@ -1295,15 +1382,21 @@ export function createHero(): HeroRig {
 
   function poseComboMove(style: ComboAnimId, progress: number): void {
     const pose = COMBO_POSES[style];
+    // Anticipation (coil to the windup key) -> fast strike ->
+    // follow-through overshoot past the strike key -> recovery.
+    // The captured-pose crossfade covers the entry, so chained
+    // combo branches flow out of the previous follow-through.
     const keys = (values: [number, number, number]): Array<[number, number]> => [
-      [0, values[0]],
-      [0.38, values[1]],
+      [0, values[2]],
+      [0.34, values[0]],
+      [0.56, values[1]],
+      [0.72, values[1] + (values[1] - values[0]) * 0.14],
       [1, values[2]],
     ];
     armRight.shoulder.rotation.x = track(progress, keys(pose.shoulderX));
     armRight.shoulder.rotation.z = track(progress, keys(pose.shoulderZ));
     armRight.elbow.rotation.x = track(progress, keys(pose.elbow));
-    armLeft.shoulder.rotation.x = track(progress, [[0, -0.7], [0.38, 0.45], [1, IDLE_LEFT_SHOULDER.x]]);
+    armLeft.shoulder.rotation.x = track(progress, [[0, IDLE_LEFT_SHOULDER.x], [0.34, -0.7], [0.56, 0.45], [0.72, 0.55], [1, IDLE_LEFT_SHOULDER.x]]);
     armLeft.elbow.rotation.x = -0.85 + Math.sin(progress * Math.PI) * 0.4;
     torso.rotation.y = track(progress, keys(pose.torsoY));
     torso.rotation.x = track(progress, keys(pose.torsoX));
@@ -1312,7 +1405,7 @@ export function createHero(): HeroRig {
     if (pose.spinY !== 0) {
       body.rotation.y = track(progress, [[0, 0], [0.85, pose.spinY], [1, pose.spinY]]) % (Math.PI * 2);
     }
-    const drive = Math.sin(Math.min(progress * 1.15, 1) * Math.PI);
+    const drive = track(progress, [[0, 0], [0.34, -0.15], [0.56, 1], [0.72, 1.08], [1, 0]]);
     legLeft.hip.rotation.x = -0.3 - drive * 0.4 * pose.crouch;
     legLeft.knee.rotation.x = 0.35 + drive * 0.65 * pose.crouch;
     legRight.hip.rotation.x = 0.32 + drive * 0.3;
@@ -1321,7 +1414,7 @@ export function createHero(): HeroRig {
     legRight.ankle.rotation.x = -0.35 * drive;
     headGroup.rotation.y = -torso.rotation.y * 0.55;
     // Trail: visible through the strike, angled per branch.
-    const trailProgress = Math.sin(Math.min(Math.max((progress - 0.18) / 0.55, 0), 1) * Math.PI);
+    const trailProgress = Math.sin(Math.min(Math.max((progress - 0.3) / 0.48, 0), 1) * Math.PI);
     comboTrail.visible = trailProgress > 0.03;
     comboTrailMaterial.opacity = trailProgress * 0.75;
     comboTrail.rotation.set(0.35, 0.2, pose.trailRotationZ + progress * 0.9);
@@ -1499,41 +1592,109 @@ export function createHero(): HeroRig {
       animationState = 'idle';
     }
 
-    const locomoting = animationState === 'walk' || animationState === 'run';
-    const running = animationState === 'run';
+    // Continuous locomotion: smoothed speed drives a gait that
+    // blends idle -> walk -> run -> sprint (stride/cadence/lean/
+    // arm/knee/bob all interpolate). Acceleration adds lean and a
+    // small crouch; stopping settles back through walk into idle
+    // instead of snapping to a planted pose.
+    if (deltaSeconds > 0) {
+      const speedDelta = targetMoveSpeed - locomotionSpeed;
+      const maxChange = (speedDelta > 0 ? 13 : 16) * deltaSeconds;
+      const appliedChange = Math.max(-maxChange, Math.min(maxChange, speedDelta));
+      locomotionSpeed = Math.max(0, locomotionSpeed + appliedChange);
+      const instantAcceleration = appliedChange / deltaSeconds;
+      locomotionAcceleration +=
+        (instantAcceleration - locomotionAcceleration) *
+        (1 - Math.exp(-deltaSeconds * 7));
+    }
+    const gait = gaitForSpeed(locomotionSpeed);
+    const gaitWeightRaw = Math.max(0, Math.min(1, (locomotionSpeed - 0.12) / 1.05));
+    const gaitWeight = gaitWeightRaw * gaitWeightRaw * (3 - 2 * gaitWeightRaw);
+    const locomoting = gaitWeight > 0.02;
+    const running = locomotionSpeed > 3;
+    walkPhase += deltaSeconds * gait.cadence * gaitWeight;
+    const phase = walkPhase;
+    const blendPose = (idleValue: number, gaitValue: number): number =>
+      idleValue + (gaitValue - idleValue) * gaitWeight;
+
+    // Idle base pose: breath, weight shift, look-around. The gait
+    // pose blends over it by gaitWeight, so partial joystick input
+    // reads as a walk and releasing it settles into idle.
+    const breath = Math.sin(elapsedSeconds * 1.5);
+    const weightShift = Math.sin(elapsedSeconds * 0.45);
+    const lookAround =
+      Math.sin(elapsedSeconds * 0.32) * 0.38 + Math.sin(elapsedSeconds * 0.11) * 0.18;
+    legRight.hip.rotation.x = 0.03;
+    legLeft.hip.rotation.x = -0.03;
+    legRight.hip.rotation.z = 0;
+    legLeft.hip.rotation.z = 0;
+    legRight.knee.rotation.x = 0.06;
+    legLeft.knee.rotation.x = 0.06;
+    legRight.ankle.rotation.x = -0.02;
+    legLeft.ankle.rotation.x = -0.02;
+    armLeft.shoulder.rotation.x = IDLE_LEFT_SHOULDER.x + breath * 0.03;
+    armLeft.shoulder.rotation.z = IDLE_LEFT_SHOULDER.z;
+    armLeft.elbow.rotation.x = -0.85;
+    body.position.y = breath * 0.012;
+    body.position.x = weightShift * 0.028;
+    body.rotation.z = weightShift * 0.022;
+    body.rotation.y = 0;
+    torso.rotation.x = 0.02 + breath * 0.012;
+    torso.rotation.y = attacking ? torso.rotation.y : 0.06 + lookAround * 0.22;
+    torso.rotation.z = weightShift * 0.018;
+    headGroup.rotation.x = breath * 0.02 + Math.sin(elapsedSeconds * 0.23) * 0.05;
+    headGroup.rotation.y = 0.1 + lookAround;
+    if (!attacking) {
+      armRight.shoulder.rotation.x = IDLE_RIGHT_SHOULDER.x + breath * 0.03;
+      armRight.shoulder.rotation.z = IDLE_RIGHT_SHOULDER.z;
+      armRight.elbow.rotation.x = -0.22;
+    }
+    // Turn in place: feet shuffle while facing changes at idle,
+    // fading out as real gait takes over.
+    if (hasPreviousTransform && deltaSeconds > 0 && gaitWeight < 0.6) {
+      let rotationDelta = group.rotation.y - previousGroupRotationY;
+      while (rotationDelta > Math.PI) rotationDelta -= Math.PI * 2;
+      while (rotationDelta < -Math.PI) rotationDelta += Math.PI * 2;
+      const turnRate = rotationDelta / deltaSeconds;
+      if (Math.abs(turnRate) > 0.5) {
+        const shuffleWeight = 1 - gaitWeight / 0.6;
+        const shuffle = Math.sin(elapsedSeconds * 13) * shuffleWeight;
+        legRight.hip.rotation.x += shuffle * 0.34;
+        legLeft.hip.rotation.x -= shuffle * 0.34;
+        legRight.knee.rotation.x += Math.max(0, shuffle) * 0.5;
+        legLeft.knee.rotation.x += Math.max(0, -shuffle) * 0.5;
+        body.position.y += Math.abs(Math.cos(elapsedSeconds * 13)) * 0.025 * shuffleWeight;
+        torso.rotation.y += Math.max(-0.3, Math.min(0.3, turnRate * 0.08)) * shuffleWeight;
+      }
+    }
 
     if (locomoting) {
-      // Proper jointed gait. Phase drives each leg half a cycle apart:
-      // hip swing, strong knee bend while the leg lifts and swings
-      // through (recovery), ankle flex at toe-off and heel-strike,
-      // hip sway/rotation, torso lean + bob, stable head, and arms
-      // pumping opposite the legs with bent elbows.
-      const strideFrequency = sprinting ? 14.2 : running ? 11.5 : 8.2;
-      walkPhase += deltaSeconds * strideFrequency;
-      const phase = walkPhase;
-      const hipSwing = sprinting ? 1.08 : running ? 0.95 : 0.62;
-      const kneeLift = running ? 1.85 : 1.05;
-
+      // Jointed gait, each leg half a cycle apart: hip swing shaped
+      // flatter through stance, knee lift during swing-through,
+      // ankle toe-off/heel-strike, hip sway, torso lean + counter-
+      // twist, bob, stable head, arms pumping opposite the legs.
       const poseLeg = (
         leg: { hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group },
         legPhase: number,
+        idleHip: number,
       ): void => {
-        const swing = Math.sin(legPhase);
-        leg.hip.rotation.x = swing * hipSwing;
-        // Knee bends most during swing-through (leg moving forward
-        // through the air), nearly straight at heel-strike/stance.
+        const swing = Math.sin(legPhase) + Math.sin(legPhase * 2) * 0.08;
+        leg.hip.rotation.x = blendPose(idleHip, swing * gait.stride);
         const recovery = Math.max(0, Math.sin(legPhase - 0.9));
         const stanceBend = 0.12 + Math.max(0, Math.sin(legPhase + 2.4)) * 0.18;
-        leg.knee.rotation.x = stanceBend + Math.pow(recovery, 1.4) * kneeLift;
-        // Ankle: toe-off plantar-flexion as the leg leaves the ground,
-        // dorsiflexion as it lands.
-        leg.ankle.rotation.x =
-          -Math.max(0, Math.sin(legPhase + 1.9)) * (running ? 0.75 : 0.45) +
-          Math.max(0, Math.sin(legPhase - 0.4)) * 0.28 -
-          leg.knee.rotation.x * 0.22;
+        leg.knee.rotation.x = blendPose(
+          0.06,
+          stanceBend + Math.pow(recovery, 1.4) * gait.kneeLift,
+        );
+        leg.ankle.rotation.x = blendPose(
+          -0.02,
+          -Math.max(0, Math.sin(legPhase + 1.9)) * (0.35 + gait.stride * 0.45) +
+            Math.max(0, Math.sin(legPhase - 0.4)) * 0.28 -
+            leg.knee.rotation.x * 0.22,
+        );
       };
-      poseLeg(legRight, phase);
-      poseLeg(legLeft, phase + Math.PI);
+      poseLeg(legRight, phase, 0.03);
+      poseLeg(legLeft, phase + Math.PI, -0.03);
       // Strafe: legs swing sideways when moving laterally.
       if (hasPreviousTransform && deltaSeconds > 0) {
         const worldDeltaX = group.position.x - previousGroupPosition.x;
@@ -1543,78 +1704,50 @@ export function createHero(): HeroRig {
             worldDeltaZ * Math.sin(group.rotation.y)) / deltaSeconds;
         const strafeAmount = Math.max(-1, Math.min(1, localVelocityX / 2.6));
         if (Math.abs(strafeAmount) > 0.25) {
-          legRight.hip.rotation.z = Math.sin(phase) * 0.42 * strafeAmount;
-          legLeft.hip.rotation.z = Math.sin(phase + Math.PI) * 0.42 * strafeAmount;
-          torso.rotation.z = -0.09 * strafeAmount;
+          legRight.hip.rotation.z =
+            Math.sin(phase) * 0.42 * strafeAmount * gaitWeight;
+          legLeft.hip.rotation.z =
+            Math.sin(phase + Math.PI) * 0.42 * strafeAmount * gaitWeight;
+          torso.rotation.z = blendPose(torso.rotation.z, -0.09 * strafeAmount);
         }
       }
-
-      // Hip sway + rotation, torso lean and counter-rotation, bob.
-      const bobAmount = running ? 0.075 : 0.04;
-      body.position.y = Math.abs(Math.sin(phase)) * bobAmount - bobAmount * 0.4;
-      body.position.x = Math.sin(phase) * 0.032;
-      body.rotation.z = Math.sin(phase) * 0.045;
-      body.rotation.y = Math.sin(phase) * 0.1;
-      torso.rotation.x = sprinting ? 0.3 : running ? 0.2 : 0.09;
-      torso.rotation.y = -Math.sin(phase) * (running ? 0.16 : 0.11);
-      torso.rotation.z = -Math.sin(phase) * 0.03;
-      // Head stays stable against the torso motion.
-      headGroup.rotation.x = -(running ? 0.14 : 0.06) + Math.sin(phase * 2) * 0.015;
-      headGroup.rotation.y = Math.sin(phase) * 0.07;
-
-      // Arms pump opposite the legs, elbows bent (more when running).
-      const armSwing = sprinting ? 1.0 : running ? 0.85 : 0.5;
-      const elbowBase = running ? -1.25 : -0.75;
-      armLeft.shoulder.rotation.x = -0.1 + Math.sin(phase) * armSwing;
-      armLeft.shoulder.rotation.z = -0.16;
-      armLeft.elbow.rotation.x = elbowBase - Math.max(0, Math.sin(phase)) * 0.35;
+      const accelerationLean =
+        Math.max(-0.1, Math.min(0.16, locomotionAcceleration * 0.014)) * gaitWeight;
+      body.position.y = blendPose(
+        body.position.y,
+        Math.abs(Math.sin(phase)) * gait.bob - gait.bob * 0.4 -
+          Math.max(0, locomotionAcceleration) * 0.004,
+      );
+      body.position.x = blendPose(body.position.x, Math.sin(phase) * 0.032);
+      body.rotation.z = blendPose(body.rotation.z, Math.sin(phase) * 0.045);
+      body.rotation.y = blendPose(0, Math.sin(phase) * 0.1);
+      torso.rotation.x = blendPose(torso.rotation.x, gait.lean + accelerationLean);
+      torso.rotation.y = blendPose(torso.rotation.y, -Math.sin(phase) * gait.torsoTwist);
+      torso.rotation.z = blendPose(torso.rotation.z, -Math.sin(phase) * 0.03);
+      headGroup.rotation.x = blendPose(
+        headGroup.rotation.x,
+        -gait.lean * 0.65 + Math.sin(phase * 2) * 0.015,
+      );
+      headGroup.rotation.y = blendPose(headGroup.rotation.y, Math.sin(phase) * 0.07);
+      armLeft.shoulder.rotation.x = blendPose(
+        armLeft.shoulder.rotation.x,
+        -0.1 + Math.sin(phase) * gait.armSwing,
+      );
+      armLeft.shoulder.rotation.z = blendPose(armLeft.shoulder.rotation.z, -0.16);
+      armLeft.elbow.rotation.x = blendPose(
+        armLeft.elbow.rotation.x,
+        gait.elbowBase - Math.max(0, Math.sin(phase)) * 0.35,
+      );
       if (!attacking) {
-        armRight.shoulder.rotation.x = 0.15 - Math.sin(phase) * armSwing;
-        armRight.shoulder.rotation.z = 0.16;
-        armRight.elbow.rotation.x = elbowBase - Math.max(0, -Math.sin(phase)) * 0.35;
-      }
-    } else {
-      const breath = Math.sin(elapsedSeconds * 1.5);
-      const weightShift = Math.sin(elapsedSeconds * 0.45);
-      const lookAround = Math.sin(elapsedSeconds * 0.32) * 0.38 + Math.sin(elapsedSeconds * 0.11) * 0.18;
-      legRight.hip.rotation.x = 0.03;
-      legLeft.hip.rotation.x = -0.03;
-      legRight.knee.rotation.x = 0.06;
-      legLeft.knee.rotation.x = 0.06;
-      legRight.ankle.rotation.x = -0.02;
-      legLeft.ankle.rotation.x = -0.02;
-      armLeft.shoulder.rotation.x = IDLE_LEFT_SHOULDER.x + breath * 0.03;
-      armLeft.shoulder.rotation.z = IDLE_LEFT_SHOULDER.z;
-      armLeft.elbow.rotation.x = -0.85;
-      body.position.y = breath * 0.012;
-      body.position.x = weightShift * 0.028;
-      body.rotation.z = weightShift * 0.022;
-      body.rotation.y = 0;
-      torso.rotation.x = 0.02 + breath * 0.012;
-      torso.rotation.y = attacking ? torso.rotation.y : 0.06 + lookAround * 0.22;
-      torso.rotation.z = weightShift * 0.018;
-      headGroup.rotation.x = breath * 0.02 + Math.sin(elapsedSeconds * 0.23) * 0.05;
-      headGroup.rotation.y = 0.1 + lookAround;
-      // Turn in place: feet shuffle while facing changes at idle.
-      if (hasPreviousTransform && deltaSeconds > 0) {
-        let rotationDelta = group.rotation.y - previousGroupRotationY;
-        while (rotationDelta > Math.PI) rotationDelta -= Math.PI * 2;
-        while (rotationDelta < -Math.PI) rotationDelta += Math.PI * 2;
-        const turnRate = rotationDelta / deltaSeconds;
-        if (Math.abs(turnRate) > 0.5) {
-          const shuffle = Math.sin(elapsedSeconds * 13);
-          legRight.hip.rotation.x = shuffle * 0.34;
-          legLeft.hip.rotation.x = -shuffle * 0.34;
-          legRight.knee.rotation.x = 0.12 + Math.max(0, shuffle) * 0.5;
-          legLeft.knee.rotation.x = 0.12 + Math.max(0, -shuffle) * 0.5;
-          body.position.y += Math.abs(Math.cos(elapsedSeconds * 13)) * 0.025;
-          torso.rotation.y += Math.max(-0.3, Math.min(0.3, turnRate * 0.08));
-        }
-      }
-      if (!attacking) {
-        armRight.shoulder.rotation.x = IDLE_RIGHT_SHOULDER.x + breath * 0.03;
-        armRight.shoulder.rotation.z = IDLE_RIGHT_SHOULDER.z;
-        armRight.elbow.rotation.x = -0.22;
+        armRight.shoulder.rotation.x = blendPose(
+          armRight.shoulder.rotation.x,
+          0.15 - Math.sin(phase) * gait.armSwing,
+        );
+        armRight.shoulder.rotation.z = blendPose(armRight.shoulder.rotation.z, 0.16);
+        armRight.elbow.rotation.x = blendPose(
+          armRight.elbow.rotation.x,
+          gait.elbowBase - Math.max(0, -Math.sin(phase)) * 0.35,
+        );
       }
     }
 
@@ -1683,6 +1816,33 @@ export function createHero(): HeroRig {
 
     poseOverlays();
 
+    // Action entry crossfade: blend from the pose captured when the
+    // attack/combo/skill started into anticipation. Chained combos
+    // therefore flow out of the previous follow-through, no snap.
+    if (poseBlendFrom && deltaSeconds > 0) {
+      poseBlendFrom.elapsedSeconds += deltaSeconds;
+      const blendProgress = Math.min(
+        1,
+        poseBlendFrom.elapsedSeconds / poseBlendFrom.durationSeconds,
+      );
+      const blendWeight =
+        blendProgress * blendProgress * (3 - 2 * blendProgress);
+      smoothJoints.forEach((joint, jointIndex) => {
+        const from = poseBlendFrom?.rotations[jointIndex];
+        if (!from) return;
+        (['x', 'y', 'z'] as const).forEach((axis) => {
+          let delta = joint.rotation[axis] - from[axis];
+          while (delta > Math.PI) delta -= Math.PI * 2;
+          while (delta < -Math.PI) delta += Math.PI * 2;
+          joint.rotation[axis] = from[axis] + delta * blendWeight;
+        });
+      });
+      body.position.lerpVectors(poseBlendFrom.bodyPosition, body.position, blendWeight);
+      if (blendProgress >= 1) {
+        poseBlendFrom = null;
+      }
+    }
+
     // Secondary motion: scabbard + topknot sway against body motion.
     scabbard.rotation.x = -0.18 + Math.sin(elapsedSeconds * 2.1) * 0.03 -
       (locomoting ? Math.sin(walkPhase) * 0.07 : 0);
@@ -1693,14 +1853,17 @@ export function createHero(): HeroRig {
     // Animation smoothing / crossfade: blend previous pose toward the
     // target pose. Attacks/deflects stay snappy, idle settles soft.
     if (deltaSeconds > 0) {
+      // Strike tracks are already fast; smoothing mainly removes
+      // state-entry snaps, so attacks no longer need a hard rate
+      // that made anticipation/recovery look stiff.
       const smoothingRate =
         dodgeElapsedSeconds < 0.34 || deflectElapsedSeconds < 0.38
-          ? 30
-          : attacking || comboMove || activeSkill
-            ? 30
+          ? 28
+          : attacking || comboMove || activeSkill || heavyAttacking
+            ? 21
             : locomoting
-              ? 20
-              : 11;
+              ? 17
+              : 10;
       const blend = 1 - Math.exp(-deltaSeconds * smoothingRate);
       smoothJoints.forEach((joint, jointIndex) => {
         const previous = previousRotations[jointIndex];
@@ -1737,12 +1900,12 @@ export function createHero(): HeroRig {
       }
       const measuredSpeed = Math.hypot(velocityX, velocityZ);
       if (locomoting && measuredSpeed < 0.4) {
-        velocityZ = running ? 3.4 : 1.7;
+        velocityZ = locomotionSpeed;
         velocityX = 0;
       }
       const speedFraction = Math.max(
         0,
-        Math.min(1, Math.max(measuredSpeed, locomoting ? (running ? 3.4 : 1.7) : 0) / 3.6),
+        Math.min(1, Math.max(measuredSpeed, locomotionSpeed) / 7.2),
       );
       updateCloth(deltaSeconds, {
         velocityX: Math.max(-4, Math.min(4, velocityX)),
@@ -1763,6 +1926,7 @@ export function createHero(): HeroRig {
     equipped,
     equip,
     setMoving,
+    setMoveSpeed,
     playAttack,
     beginCharge,
     releaseHeavy,

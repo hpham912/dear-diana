@@ -87,7 +87,7 @@ export function createElderroot(): THREE.Group {
   [0.9, 1.45, 1.95].forEach((crackY, crackIndex) => {
     const crack = new THREE.Mesh(
       new THREE.BoxGeometry(0.05, 0.5, 0.04),
-      emissiveMaterial('emeraldBright', 1.5),
+      emissiveMaterial('corruptionGreen', 1.5),
     );
     crack.position.set((crackIndex - 1) * 0.24, crackY, 0.72 - crackIndex * 0.08);
     crack.rotation.z = (crackIndex - 1) * 0.35;
@@ -107,7 +107,7 @@ export function createElderroot(): THREE.Group {
       elderroot.add(box(0.16, 0.2, 0.16, 'ironDark', [lanternX, lanternY, lanternZ], 'metal'));
       const lanternGlow = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.07),
-        emissiveMaterial('emeraldBright', 2.1),
+        emissiveMaterial('corruptionGreen', 2.1),
       );
       lanternGlow.position.set(lanternX, lanternY, lanternZ);
       elderroot.add(lanternGlow);

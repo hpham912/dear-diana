@@ -80,6 +80,12 @@ npx cap add android
 npm run build && npx cap sync
 ```
 
+**Landscape only.** The web manifest requests landscape and portrait
+phones get a rotate-device overlay. Native lock steps (iOS Info.plist
+landscape orientations, Android `android:screenOrientation="landscape"`)
+are spelled out in `capacitor.config.ts` — apply them when the native
+folders are created. Camera framing is tuned for landscape aspect.
+
 
 ## Combat demo controls
 - Move WASD/arrows, tap Space/click = light combo, HOLD = charged heavy

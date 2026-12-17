@@ -302,7 +302,7 @@ export function createCapeTattered(): THREE.Group {
       [0, -0.08],
     ],
     0.02,
-    'emerald',
+    'clothFaded',
     [0.2, 0.02, 0.16],
     'cloth',
   );
@@ -310,11 +310,11 @@ export function createCapeTattered(): THREE.Group {
   cape.add(mantleLining);
 
   // Clasp: chain across the chest + emerald brooch on the left shoulder.
-  const chain = torus(0.2, 0.011, 'goldDull', [0.02, 0.1, 0.13], 'metal', Math.PI * 0.9);
+  const chain = torus(0.2, 0.011, 'ironDark', [0.02, 0.1, 0.13], 'metal', Math.PI * 0.9);
   chain.rotation.set(0.5, 0, Math.PI * 1.05);
   cape.add(chain);
-  cape.add(ball(0.038, 0.038, 0.025, 'emeraldBright', [0.24, 0.12, 0.17], 'polished', 7, 5));
-  const broochBack = cylinder(0.05, 0.05, 0.018, 9, 'goldDull', [0.24, 0.12, 0.155], 'metal');
+  cape.add(ball(0.038, 0.038, 0.025, 'iron', [0.24, 0.12, 0.17], 'polished', 7, 5));
+  const broochBack = cylinder(0.05, 0.05, 0.018, 9, 'rustBrown', [0.24, 0.12, 0.155], 'metal');
   broochBack.rotation.x = Math.PI / 2;
   cape.add(broochBack);
 

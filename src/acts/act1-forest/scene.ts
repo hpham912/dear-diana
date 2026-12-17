@@ -9,8 +9,8 @@ import { buildAct1Slice } from './slice';
 export const act1Forest: ActSceneConfig = {
   id: 'act1-forest',
   fogColor: 0x111c15,
-  fogNear: 12.5,
-  fogFar: 37,
+  fogNear: 24,
+  fogFar: 58,
   groundColor: 0x1e2c20,
   hemisphereSkyColor: 0x52626e,
   hemisphereGroundColor: 0x14201a,

@@ -5,6 +5,7 @@ import { movesetForBoss } from '../data/boss-moves';
 import {
   enemyById,
   type CombatMoveDefinition,
+  type WeaponKind,
   type EnemyDefinition,
 } from '../data/enemies';
 import {
@@ -28,6 +29,7 @@ import type { DefenseResolution, IncomingHit } from './defense';
 export type JuiceKind =
   | 'hit'
   | 'heavy-hit'
+  | 'ground-slam'
   | 'kill'
   | 'stagger'
   | 'guard-break'
@@ -85,6 +87,7 @@ interface Entity {
   rig: CreatureRig;
   definition: EnemyDefinition | null;
   walkPhase: number;
+  smoothedSpeed: number;
   flashSeconds: number;
   flashColorHex: number;
   deathSeconds: number;
@@ -112,6 +115,7 @@ interface Projectile {
   perilous: boolean;
   attackerAgentId: number | null;
   attackerIsBoss: boolean;
+  weaponKind: WeaponKind;
 }
 
 interface DamageZone {
@@ -136,6 +140,7 @@ interface PendingStrike {
   perilous?: boolean;
   attackerAgentId?: number | null;
   attackerIsBoss?: boolean;
+  weaponKind?: WeaponKind;
 }
 
 interface Particle {
@@ -351,6 +356,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
       rig,
       definition,
       walkPhase: Math.random() * Math.PI * 2,
+      smoothedSpeed: 0,
       flashSeconds: 0,
       flashColorHex: 0xffffff,
       deathSeconds: 0,
@@ -609,6 +615,20 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     return dot >= Math.cos(((arcDegrees / 2) * Math.PI) / 180);
   }
 
+  // Default physical source when a move does not declare one.
+  // Only explicitly declared melee blades are metal-blade; clubs,
+  // claws, roots, spirit and thrown things never ring as steel.
+  function weaponKindForMove(move: CombatMoveDefinition): WeaponKind {
+    if (move.weaponKind) return move.weaponKind;
+    if (move.kind === 'projectile' || move.kind === 'volley') return 'projectile';
+    if (move.kind === 'beam' || move.kind === 'spore-cloud') return 'magic';
+    if (move.kind === 'aoe-slam' || move.kind === 'root-line' || move.kind === 'cage') {
+      return 'environment';
+    }
+    if (move.kind === 'spin') return 'blunt';
+    return 'natural';
+  }
+
   // Every hero hit flows through here: engine resolves dodge/block/
   // deflect/perilous, combat shows the result unmistakably and pays
   // the deflect reward (enemy poise chunk + recoil).
@@ -623,11 +643,16 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     const resolution = hooks.damageHero(amount, sourceName, knockbackX, knockbackZ, hit);
     if (resolution.kind === 'deflected') {
       const chainScale = 1 + Math.min(resolution.chain - 1, 6) * 0.22;
-      // Radial white-gold spark burst + ring shockwave + flash text:
-      // impossible to confuse with a dull block.
-      burstParticles(hero.x, 1.3, hero.z, 0xffd76a, Math.round(30 * chainScale), 4.6);
-      burstParticles(hero.x, 1.3, hero.z, 0xffffff, Math.round(18 * chainScale), 3.4);
-      shockwaveRing(hero.x, hero.z, 1.7 * chainScale, 0xffd76a);
+      // Sparks are steel-on-steel only. Deflecting claws/club/root/
+      // spirit throws dull motes instead, matching the thud audio.
+      if (hit.weaponKind === 'metal-blade') {
+        burstParticles(hero.x, 1.3, hero.z, 0xffd76a, Math.round(30 * chainScale), 4.6);
+        burstParticles(hero.x, 1.3, hero.z, 0xffffff, Math.round(18 * chainScale), 3.4);
+        shockwaveRing(hero.x, hero.z, 1.7 * chainScale, 0xffd76a);
+      } else {
+        burstParticles(hero.x, 1.3, hero.z, 0x9aa08f, Math.round(14 * chainScale), 2.6);
+        shockwaveRing(hero.x, hero.z, 1.25 * chainScale, 0x9aa08f);
+      }
       spawnTextSprite(
         hero.x, 2.15, hero.z,
         resolution.chain > 1 ? `DEFLECT x${resolution.chain}` : 'DEFLECT',
@@ -651,8 +676,14 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
         }
       }
     } else if (resolution.kind === 'blocked') {
-      // Deliberately dull: few grey sparks, no ring, no text.
-      burstParticles(hero.x, 1.2, hero.z, 0x8a8f94, 6, 1.6);
+      // Few sparks only when an enemy blade met the guard; otherwise
+      // dull dust/motes, no ring, no text.
+      burstParticles(
+        hero.x, 1.2, hero.z,
+        hit.weaponKind === 'metal-blade' ? 0xd8c58a : 0x8a8f94,
+        hit.weaponKind === 'metal-blade' ? 10 : 6,
+        1.6,
+      );
     } else if (resolution.kind === 'perilous-guard-break') {
       burstParticles(hero.x, 1.3, hero.z, 0xff2a1a, 26, 3.6);
       spawnTextSprite(hero.x, 2.15, hero.z, 'GUARD BREAK', '#ff6a5a', 1);
@@ -689,6 +720,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
           move.deflectable ?? (move.kind !== 'beam' && move.kind !== 'spore-cloud'),
         attackerAgentId: agent.agentId,
         attackerIsBoss: agent.isBoss,
+        weaponKind: weaponKindForMove(move),
       },
       hero,
     );
@@ -706,6 +738,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     perilous = false,
     attackerAgentId: number | null = null,
     attackerIsBoss = false,
+    weaponKind: WeaponKind = 'projectile',
   ): void {
     const angle = Math.atan2(targetX - fromX, targetZ - fromZ);
     const mesh = new THREE.Mesh(
@@ -726,6 +759,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
       perilous,
       attackerAgentId,
       attackerIsBoss,
+      weaponKind,
     });
   }
 
@@ -763,7 +797,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
         if (distance <= radius + 0.3) {
           damageHeroFrom(agent, move, hero);
         }
-        hooks.onJuice('heavy-hit');
+        hooks.onJuice('ground-slam');
         break;
       }
       case 'projectile': {
@@ -786,6 +820,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
             move.perilous ?? false,
             agent.agentId,
             agent.isBoss,
+            weaponKindForMove(move),
           );
         }
         break;
@@ -809,6 +844,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
             perilous: move.perilous ?? false,
             attackerAgentId: agent.agentId,
             attackerIsBoss: agent.isBoss,
+            weaponKind: weaponKindForMove(move),
           });
         }
         break;
@@ -901,6 +937,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
             perilous: move.perilous ?? false,
             attackerAgentId: agent.agentId,
             attackerIsBoss: agent.isBoss,
+            weaponKind: weaponKindForMove(move),
           });
         }
         break;
@@ -1155,129 +1192,286 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
       }
     });
 
-    const speed = agent.currentSpeed;
-    entity.walkPhase += deltaSeconds * (2 + speed * 2.4);
+    // Speed-blended locomotion: smoothed speed (acceleration /
+    // deceleration) drives stride, cadence, lean, arm pump, knee
+    // lift and bob continuously from idle through chase to charge.
+    const targetSpeed = agent.state === 'dead' ? 0 : agent.currentSpeed;
+    if (deltaSeconds > 0) {
+      const speedDelta = targetSpeed - entity.smoothedSpeed;
+      const maxChange = (speedDelta > 0 ? 11 : 15) * deltaSeconds;
+      entity.smoothedSpeed += Math.max(-maxChange, Math.min(maxChange, speedDelta));
+    }
+    const speed = entity.smoothedSpeed;
+    const speedFraction = Math.max(0, Math.min(1, speed / 5));
+    const gaitWeightRaw = Math.max(0, Math.min(1, (speed - 0.15) / 1.4));
+    const gaitWeight = gaitWeightRaw * gaitWeightRaw * (3 - 2 * gaitWeightRaw);
+    const cadence = 4.5 + speed * 1.65;
+    entity.walkPhase += deltaSeconds * cadence * gaitWeight;
     const phase = entity.walkPhase;
-    const moving = speed > 0.2 && agent.state === 'chase';
+    const stride = (0.28 + speedFraction * 0.5) * gaitWeight;
+    const bob = (0.02 + speedFraction * 0.055) * gaitWeight;
+    const lean = (0.03 + speedFraction * 0.16) * gaitWeight;
+    const armSwing = (0.22 + speedFraction * 0.5) * gaitWeight;
+    const kneeLift = (0.45 + speedFraction * 0.85) * gaitWeight;
 
     // Pose targets each frame, then smooth toward them (crossfade
     // instead of snapping between states). Previous pose is captured
     // and blended after the target pose is computed below.
     const previousBodyY = rig.body.position.y;
     const previousBodyRotationX = rig.body.rotation.x;
+    const previousBodyRotationY = rig.body.rotation.y;
     const previousBodyRotationZ = rig.body.rotation.z;
     const previousHeadRotationX = rig.head.rotation.x;
+    const previousHeadRotationY = rig.head.rotation.y;
     const previousArmLeftX = rig.armLeft.rotation.x;
     const previousArmRightX = rig.armRight.rotation.x;
+    const previousArmLeftZ = rig.armLeft.rotation.z;
+    const previousArmRightZ = rig.armRight.rotation.z;
+    const previousLegRotations = rig.legs.map((leg) => leg.rotation.x);
+    const previousKneeRotations = rig.knees.map((knee) => knee.rotation.x);
+    const previousElbowRotations = rig.elbows.map((elbow) => elbow.rotation.x);
     rig.body.position.y = entity.baseBodyY;
+    rig.body.position.z = 0;
     rig.body.rotation.x = entity.baseBodyRotationX;
+    rig.body.rotation.y = 0;
     rig.body.rotation.z = 0;
     rig.head.rotation.x = 0;
+    rig.head.rotation.y = 0;
 
     if (agent.state === 'dead') {
       entity.deathSeconds += deltaSeconds;
       const fall = Math.min(1, entity.deathSeconds * 3);
-      rig.body.rotation.x = entity.baseBodyRotationX - fall * 1.35;
-      rig.body.position.y = entity.baseBodyY * (1 - fall * 0.75);
+      const easedFall = fall * fall * (3 - 2 * fall);
+      rig.body.rotation.x = entity.baseBodyRotationX - easedFall * 1.35;
+      rig.body.position.y = entity.baseBodyY * (1 - easedFall * 0.75);
       if (entity.deathSeconds > 1.2) {
         rig.group.position.y = -(entity.deathSeconds - 1.2) * 0.55;
       }
       return;
     }
 
-    if (moving) {
-      rig.body.position.y += Math.abs(Math.sin(phase)) * 0.06;
+    const breath = Math.sin(agent.elapsedSeconds * 1.8 + agent.agentId);
+    rig.body.position.y += breath * 0.015 * (1 - gaitWeight);
+    if (gaitWeight > 0.02) {
+      rig.body.position.y += Math.abs(Math.sin(phase)) * bob - bob * 0.35;
+      rig.body.rotation.x += lean;
+      rig.body.rotation.y = Math.sin(phase) * 0.07 * gaitWeight;
+      rig.body.rotation.z = Math.sin(phase) * 0.035 * gaitWeight;
+      rig.head.rotation.x = -lean * 0.55 + Math.sin(phase * 2) * 0.02 * gaitWeight;
+      rig.head.rotation.y = -Math.sin(phase) * 0.05 * gaitWeight;
       rig.legs.forEach((leg, legIndex) => {
-        leg.rotation.x = Math.sin(phase + (legIndex % 2) * Math.PI + Math.floor(legIndex / 2) * 0.6) * 0.55;
+        // Quadrupeds: diagonal pairs. Bipeds: legs half a cycle apart.
+        const legPhase =
+          rig.legs.length > 2
+            ? phase + (legIndex === 0 || legIndex === 3 ? 0 : Math.PI) +
+              Math.floor(legIndex / 2) * 0.35
+            : phase + legIndex * Math.PI;
+        leg.rotation.x = Math.sin(legPhase) * stride;
+        const knee = rig.knees[legIndex];
+        if (knee) {
+          const recovery = Math.max(0, Math.sin(legPhase - 0.9));
+          knee.rotation.x =
+            0.08 * gaitWeight + Math.pow(recovery, 1.35) * kneeLift;
+        }
       });
       if (rig.legs.length <= 2) {
-        rig.armLeft.rotation.x = Math.sin(phase) * 0.5;
-        rig.armRight.rotation.x = -Math.sin(phase) * 0.5;
+        rig.armLeft.rotation.x = Math.sin(phase) * armSwing;
+        rig.armRight.rotation.x = -Math.sin(phase) * armSwing;
+        rig.elbows.forEach((elbow, elbowIndex) => {
+          const armPhase = elbowIndex === 0 ? phase : phase + Math.PI;
+          elbow.rotation.x =
+            -(0.25 + speedFraction * 0.55) * gaitWeight -
+            Math.max(0, Math.sin(armPhase)) * 0.3 * gaitWeight;
+        });
       }
     } else {
       rig.legs.forEach((leg) => {
-        leg.rotation.x *= 0.8;
+        leg.rotation.x = 0;
       });
-      const breath = Math.sin(agent.elapsedSeconds * 1.8 + agent.agentId);
-      rig.body.position.y += breath * 0.015;
+      rig.knees.forEach((knee) => {
+        knee.rotation.x = 0.05;
+      });
       if (rig.legs.length <= 2) {
         rig.armLeft.rotation.x = breath * 0.06;
         rig.armRight.rotation.x = -breath * 0.06;
+        rig.elbows.forEach((elbow) => {
+          elbow.rotation.x = -0.18 + breath * 0.04;
+        });
       }
     }
 
+    // Attack phasing: anticipation coils slowly with torso twist,
+    // strike snaps through with follow-through overshoot, recovery
+    // settles back — no linear arm swing, no state snap.
+    const easeInOut = (value: number): number => {
+      const clamped = Math.max(0, Math.min(1, value));
+      return clamped * clamped * (3 - 2 * clamped);
+    };
+    const easeOut = (value: number): number => {
+      const clamped = Math.max(0, Math.min(1, value));
+      return 1 - Math.pow(1 - clamped, 3);
+    };
     switch (agent.state) {
-      case 'aggro':
-        rig.head.rotation.x = -0.25;
-        rig.body.position.y += 0.04;
+      case 'aggro': {
+        const alert = easeOut(agent.stateSeconds / 0.35);
+        rig.head.rotation.x = -0.25 * alert;
+        rig.body.position.y += 0.04 * alert;
+        rig.body.rotation.y += 0.12 * alert;
         break;
+      }
       case 'windup': {
-        // Crouch + raise: the pose half of the telegraph. Perilous
-        // winds up bigger: rears back, weapon high, kanji flashing.
         const move = agent.activeMove;
-        const progress = move ? Math.min(1, agent.stateSeconds / move.telegraphSeconds) : 0;
+        const rawProgress = move
+          ? Math.min(1, agent.stateSeconds / move.telegraphSeconds)
+          : 0;
+        // Anticipation: ease into the coil, hold the last beat.
+        const progress = easeInOut(Math.min(1, rawProgress * 1.12));
         const perilousScale = move?.perilous ? 1.7 : 1;
         rig.body.position.y -= progress * 0.16 * perilousScale;
         rig.body.rotation.x += progress * -0.18 * perilousScale;
+        rig.body.rotation.y += progress * 0.38 * perilousScale;
+        rig.head.rotation.y = -progress * 0.22 * perilousScale;
         if (rig.legs.length <= 2) {
           rig.armRight.rotation.x = -2.4 * progress * (move?.perilous ? 1.25 : 1);
           rig.armLeft.rotation.x = -0.8 * progress;
+          rig.elbows.forEach((elbow, elbowIndex) => {
+            elbow.rotation.x = -(elbowIndex === 1 ? 1.05 : 0.65) * progress;
+          });
+          rig.legs.forEach((leg, legIndex) => {
+            leg.rotation.x = (legIndex === 0 ? -0.32 : 0.28) * progress;
+          });
+          rig.knees.forEach((knee, kneeIndex) => {
+            knee.rotation.x = (kneeIndex === 0 ? 0.55 : 0.3) * progress;
+          });
         } else {
           rig.head.rotation.x = 0.3 * progress;
+          rig.body.position.z = -progress * 0.08;
         }
         break;
       }
       case 'attack': {
         const move = agent.activeMove;
-        const progress = move ? Math.min(1, agent.stateSeconds / move.activeSeconds) : 0;
+        const rawProgress = move
+          ? Math.min(1, agent.stateSeconds / move.activeSeconds)
+          : 0;
+        // Strike lands in the first ~55%, follow-through overshoots
+        // to ~78%, then the tail settles toward recovery.
+        const strike = easeOut(Math.min(1, rawProgress / 0.55));
+        const followThrough =
+          rawProgress < 0.55
+            ? strike
+            : 1 + Math.sin(Math.min(1, (rawProgress - 0.55) / 0.23) * Math.PI) * 0.12 -
+              easeInOut(Math.max(0, (rawProgress - 0.78) / 0.22)) * 0.18;
         if (move?.kind === 'spin') {
           rig.body.rotation.y = agent.elapsedSeconds * 16;
-        } else {
-          rig.body.rotation.y = 0;
-          rig.body.rotation.x += 0.32 * Math.sin(progress * Math.PI);
+          rig.body.rotation.x += 0.18 * strike;
           if (rig.legs.length <= 2) {
-            rig.armRight.rotation.x = -2.4 + progress * 3.2;
-            rig.armLeft.rotation.x = -0.8 + progress * 1.4;
+            rig.armRight.rotation.x = -0.4;
+            rig.armLeft.rotation.x = -0.4;
+            rig.armRight.rotation.z = 1.2;
+            rig.armLeft.rotation.z = -1.2;
+          }
+        } else {
+          rig.body.rotation.y = 0.38 - followThrough * 0.72;
+          rig.body.rotation.x += 0.34 * Math.sin(Math.min(rawProgress * 1.15, 1) * Math.PI);
+          rig.body.position.y -= Math.sin(Math.min(rawProgress * 1.2, 1) * Math.PI) * 0.05;
+          rig.head.rotation.y = -rig.body.rotation.y * 0.45;
+          if (rig.legs.length <= 2) {
+            rig.armRight.rotation.x = -2.4 + followThrough * 3.35;
+            rig.armLeft.rotation.x = -0.8 + followThrough * 1.5;
+            rig.elbows.forEach((elbow, elbowIndex) => {
+              const anticipationBend = elbowIndex === 1 ? -1.05 : -0.65;
+              elbow.rotation.x = anticipationBend * (1 - strike) - 0.08 * strike;
+            });
+            rig.legs.forEach((leg, legIndex) => {
+              leg.rotation.x =
+                (legIndex === 0 ? -0.32 - followThrough * 0.18 : 0.28 + followThrough * 0.22);
+            });
+            rig.knees.forEach((knee, kneeIndex) => {
+              knee.rotation.x = kneeIndex === 0 ? 0.55 + followThrough * 0.25 : 0.3;
+            });
           } else {
-            rig.head.rotation.x = -0.35 * Math.sin(progress * Math.PI);
+            rig.head.rotation.x = -0.38 * Math.sin(Math.min(rawProgress * 1.15, 1) * Math.PI);
+            rig.body.position.z = followThrough * 0.1;
           }
         }
         break;
       }
-      case 'stagger':
-        // Flinch/kneel: dropped, head down — the punish window reads.
-        rig.body.position.y -= 0.34;
-        rig.body.rotation.x += 0.42;
-        rig.head.rotation.x = 0.5;
+      case 'stagger': {
+        const settle = easeOut(agent.stateSeconds / 0.3);
+        rig.body.position.y -= 0.34 * settle;
+        rig.body.rotation.x += 0.42 * settle;
+        rig.body.rotation.z += Math.sin(agent.stateSeconds * 9) * 0.05 * settle;
+        rig.head.rotation.x = 0.5 * settle;
         if (rig.legs.length <= 2) {
-          rig.armLeft.rotation.x = 0.7;
-          rig.armRight.rotation.x = 0.9;
+          rig.armLeft.rotation.x = 0.7 * settle;
+          rig.armRight.rotation.x = 0.9 * settle;
+          rig.elbows.forEach((elbow) => {
+            elbow.rotation.x = -0.25 * settle;
+          });
+          rig.knees.forEach((knee) => {
+            knee.rotation.x = 0.65 * settle;
+          });
         }
         break;
-      case 'recover':
-        rig.body.rotation.x += 0.12;
+      }
+      case 'recover': {
+        const move = agent.activeMove;
+        const rawProgress = move
+          ? Math.min(1, agent.stateSeconds / Math.max(move.recoverySeconds, 0.01))
+          : 1;
+        const settle = easeInOut(rawProgress);
+        // Unwind the follow-through twist/lean back to neutral.
+        rig.body.rotation.y = -0.34 * (1 - settle);
+        rig.body.rotation.x += 0.16 * (1 - settle);
+        rig.body.position.y -= 0.05 * (1 - settle);
+        if (rig.legs.length <= 2) {
+          rig.armRight.rotation.x = 0.75 * (1 - settle);
+          rig.armLeft.rotation.x = 0.55 * (1 - settle);
+          rig.elbows.forEach((elbow) => {
+            elbow.rotation.x = -0.35 * (1 - settle) - 0.18 * settle;
+          });
+        } else {
+          rig.head.rotation.x = 0.18 * (1 - settle);
+        }
         break;
+      }
       default:
-        rig.body.rotation.y = 0;
         break;
     }
     if (agent.state !== 'attack' || agent.activeMove?.kind !== 'spin') {
-      rig.body.rotation.y = 0;
+      // body.rotation.y already posed above (gait/twist/recover).
     }
-    // Frame-rate independent smoothing; attacks stay snappier.
-    const smoothingRate = agent.state === 'attack' ? 26 : agent.state === 'windup' ? 14 : 10;
+    // Frame-rate independent smoothing over every posed joint;
+    // strike stays responsive, anticipation/recovery settle soft.
+    const smoothingRate =
+      agent.state === 'attack' ? 24 : agent.state === 'windup' ? 16 : 12;
     const blend = 1 - Math.exp(-deltaSeconds * smoothingRate);
-    rig.body.position.y = previousBodyY + (rig.body.position.y - previousBodyY) * blend;
-    rig.body.rotation.x =
-      previousBodyRotationX + (rig.body.rotation.x - previousBodyRotationX) * blend;
-    rig.body.rotation.z =
-      previousBodyRotationZ + (rig.body.rotation.z - previousBodyRotationZ) * blend;
-    rig.head.rotation.x =
-      previousHeadRotationX + (rig.head.rotation.x - previousHeadRotationX) * blend;
-    rig.armLeft.rotation.x =
-      previousArmLeftX + (rig.armLeft.rotation.x - previousArmLeftX) * blend;
-    rig.armRight.rotation.x =
-      previousArmRightX + (rig.armRight.rotation.x - previousArmRightX) * blend;
+    const blendValue = (previous: number, target: number): number =>
+      previous + (target - previous) * blend;
+    rig.body.position.y = blendValue(previousBodyY, rig.body.position.y);
+    rig.body.rotation.x = blendValue(previousBodyRotationX, rig.body.rotation.x);
+    if (!(agent.state === 'attack' && agent.activeMove?.kind === 'spin')) {
+      rig.body.rotation.y = blendValue(previousBodyRotationY, rig.body.rotation.y);
+    }
+    rig.body.rotation.z = blendValue(previousBodyRotationZ, rig.body.rotation.z);
+    rig.head.rotation.x = blendValue(previousHeadRotationX, rig.head.rotation.x);
+    rig.head.rotation.y = blendValue(previousHeadRotationY, rig.head.rotation.y);
+    if (rig.legs.length <= 2) {
+      rig.armLeft.rotation.x = blendValue(previousArmLeftX, rig.armLeft.rotation.x);
+      rig.armRight.rotation.x = blendValue(previousArmRightX, rig.armRight.rotation.x);
+      rig.armLeft.rotation.z = blendValue(previousArmLeftZ, rig.armLeft.rotation.z);
+      rig.armRight.rotation.z = blendValue(previousArmRightZ, rig.armRight.rotation.z);
+    }
+    rig.legs.forEach((leg, legIndex) => {
+      leg.rotation.x = blendValue(previousLegRotations[legIndex] ?? 0, leg.rotation.x);
+    });
+    rig.knees.forEach((knee, kneeIndex) => {
+      knee.rotation.x = blendValue(previousKneeRotations[kneeIndex] ?? 0, knee.rotation.x);
+    });
+    rig.elbows.forEach((elbow, elbowIndex) => {
+      elbow.rotation.x = blendValue(previousElbowRotations[elbowIndex] ?? 0, elbow.rotation.x);
+    });
   }
 
   // --- Main update ------------------------------------------------------
@@ -1354,6 +1548,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
             deflectable: true,
             attackerAgentId: projectile.attackerAgentId,
             attackerIsBoss: projectile.attackerIsBoss,
+            weaponKind: projectile.weaponKind,
           },
           hero,
         );
@@ -1400,6 +1595,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
           deflectable: true,
           attackerAgentId: strike.attackerAgentId ?? null,
           attackerIsBoss: strike.attackerIsBoss ?? false,
+          weaponKind: strike.weaponKind ?? 'environment',
         }, hero);
       }
     }
@@ -1420,6 +1616,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
             deflectable: false,
             attackerAgentId: null,
             attackerIsBoss: false,
+            weaponKind: 'magic',
           }, hero);
         }
       }

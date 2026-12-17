@@ -6,13 +6,14 @@ import { PALETTE } from '../models/materials';
 // sheets, firefly/spore motes, falling leaves, bamboo light shafts,
 // and a small pool of real point lights assigned to the nearest
 // lanterns. Everything else is additive sprites/planes — phone-cheap.
-// Concept target: green ground fog, lantern glow pools, motes in
+// Concept target: pale ground fog, warm lantern glow pools, motes in
 // the air, shafts through bamboo.
 
 export interface AtmosphereOptions {
   // World area the fog/motes cover (route bounds).
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  // Lantern/torch positions for pooled lights (green unless warm).
+  // Lantern/torch positions for pooled lights. Warm firelight by
+  // default; warm:false is corruption green (spirit/corrupted sites).
   lightAnchors: Array<{ x: number; y: number; z: number; warm?: boolean }>;
   // Areas where light shafts fall (bamboo groves).
   shaftAreas?: Array<{ x: number; z: number }>;
@@ -51,7 +52,7 @@ export function createAtmosphere(options: AtmosphereOptions): Atmosphere {
     const isEmerald = sheetIndex % 3 === 0;
     const sheetMaterial = new THREE.MeshBasicMaterial({
       map: fogTexture,
-      color: isEmerald ? 0x2e7a52 : 0x9db8a4,
+      color: isEmerald ? 0x44584a : 0xa8b3a4,
       transparent: true,
       opacity: 0.1,
       depthWrite: false,
@@ -95,7 +96,7 @@ export function createAtmosphere(options: AtmosphereOptions): Atmosphere {
   moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
   const moteMaterial = new THREE.PointsMaterial({
     map: fogTexture,
-    color: PALETTE.lanternGreen,
+    color: PALETTE.firelightPale,
     size: 0.14,
     transparent: true,
     opacity: 0.75,
@@ -147,7 +148,7 @@ export function createAtmosphere(options: AtmosphereOptions): Atmosphere {
     for (let shaftIndex = 0; shaftIndex < 3; shaftIndex += 1) {
       const shaftMaterial = new THREE.MeshBasicMaterial({
         map: fogTexture,
-        color: 0xbfe6c8,
+        color: 0xe8d9b8,
         transparent: true,
         opacity: 0.07,
         depthWrite: false,
@@ -170,7 +171,7 @@ export function createAtmosphere(options: AtmosphereOptions): Atmosphere {
   // --- Pooled lantern lights: real point lights on nearest anchors. ---
   const pooledLights: THREE.PointLight[] = [];
   for (let lightIndex = 0; lightIndex < POOLED_LIGHT_COUNT; lightIndex += 1) {
-    const pooledLight = new THREE.PointLight(PALETTE.lanternGreen, 0, 8.5, 1.8);
+    const pooledLight = new THREE.PointLight(PALETTE.firelightAmber, 0, 9.5, 1.8);
     group.add(pooledLight);
     pooledLights.push(pooledLight);
   }
@@ -242,7 +243,7 @@ export function createAtmosphere(options: AtmosphereOptions): Atmosphere {
           return;
         }
         pooledLight.position.set(anchor.x, anchor.y, anchor.z);
-        pooledLight.color.setHex(anchor.warm ? PALETTE.emberGlow : PALETTE.lanternGreen);
+        pooledLight.color.setHex(anchor.warm === false ? PALETTE.corruptionGreen : PALETTE.firelightAmber);
         pooledLight.intensity = anchor.warm ? 6 : 4.2;
       });
     }

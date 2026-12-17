@@ -116,7 +116,13 @@ function breastplate(
   frontKey: PaletteKey,
   trimKey: PaletteKey,
   bulk = 1,
+  worn = false,
 ): THREE.Group {
+  // Worn starting gear: no polished silver, no crest gem — dull iron,
+  // rust blooms, scratches and dents over the same shaped shell.
+  const ridgeKey: PaletteKey = worn ? 'iron' : 'silver';
+  const crestKey: PaletteKey = worn ? 'ironDark' : 'silver';
+  const featherKey: PaletteKey = worn ? 'iron' : 'steelLight';
   const chest = new THREE.Group();
   chest.add(
     taperedBox(0.5 * bulk, 0.37 * bulk, 0.31, 0.25, 0.48, shellKey, [0, 0.02, 0], 'metal'),
@@ -141,7 +147,7 @@ function breastplate(
   );
   chest.add(front);
   // Central ridge running down the sternum.
-  const ridge = taperedBox(0.03, 0.018, 0.04, 0.028, 0.46, 'silver', [0, 0.03, 0.172], 'polished');
+  const ridge = taperedBox(0.03, 0.018, 0.04, 0.028, 0.46, ridgeKey, [0, 0.03, 0.172], worn ? 'metal' : 'polished');
   chest.add(ridge);
   // Angled pec plates either side of the ridge.
   [-1, 1].forEach((sideSign) => {
@@ -171,7 +177,7 @@ function breastplate(
     chest.add(trimLine);
     for (let rivetIndex = 0; rivetIndex < 4; rivetIndex += 1) {
       chest.add(
-        ball(0.011, 0.011, 0.011, 'silver', [
+        ball(0.011, 0.011, 0.011, ridgeKey, [
           0.165 * bulk * sideSign,
           0.18 - rivetIndex * 0.12,
           0.172,
@@ -183,10 +189,12 @@ function breastplate(
   // plates each side, inset dark groove lines between feathers.
   const crestDiamond = plate(
     [[0, 0.09], [0.045, 0], [0, -0.11], [-0.045, 0]],
-    0.02, 'silver', [0, 0.1, 0.185], 'polished',
+    0.02, crestKey, [0, 0.1, 0.185], worn ? 'metal' : 'polished',
   );
   chest.add(crestDiamond);
-  chest.add(ball(0.02, 0.02, 0.016, 'emeraldBright', [0, 0.1, 0.2], 'polished', 6, 5));
+  if (!worn) {
+    chest.add(ball(0.02, 0.02, 0.016, 'emeraldBright', [0, 0.1, 0.2], 'polished', 6, 5));
+  }
   [-1, 1].forEach((sideSign) => {
     for (let featherIndex = 0; featherIndex < 3; featherIndex += 1) {
       const feather = plate(
@@ -196,7 +204,7 @@ function breastplate(
           [0.16 - featherIndex * 0.025, 0.01 - featherIndex * 0.05],
           [0.02, -0.025],
         ],
-        0.016, featherIndex === 0 ? 'silver' : 'steelLight',
+        0.016, featherIndex === 0 ? crestKey : featherKey,
         [0.035 * sideSign, 0.13 - featherIndex * 0.02, 0.182],
         'polished',
       );
@@ -239,7 +247,7 @@ function breastplate(
     for (let featherIndex = 0; featherIndex < 2; featherIndex += 1) {
       const feather = plate(
         [[0, 0.028], [0.1 - featherIndex * 0.018, 0.01 - featherIndex * 0.035], [0.115 - featherIndex * 0.02, -0.025 - featherIndex * 0.035], [0.015, -0.03]],
-        0.014, 'steelLight', [0.04 * sideSign, 0.055 - featherIndex * 0.028, 0.196], 'polished',
+        0.014, featherKey, [0.04 * sideSign, 0.055 - featherIndex * 0.028, 0.196], worn ? 'metal' : 'polished',
       );
       feather.scale.x = sideSign;
       feather.rotation.z = -0.3 * sideSign;
@@ -265,6 +273,31 @@ function breastplate(
   }
   // Back plate (simple, cloak covers most of it).
   chest.add(taperedBox(0.44 * bulk, 0.35 * bulk, 0.05, 0.045, 0.44, shellKey, [0, 0.03, -0.145], 'metal'));
+  if (worn) {
+    // Rust blooms, chipped edge ticks, a dented lower corner and a
+    // cracked strap repair — poor ronin, not a knight.
+    const rustPatches: Array<[number, number, number, number]> = [
+      [-0.13, 0.16, 0.09, 0.07], [0.15, -0.05, 0.11, 0.09],
+      [-0.07, -0.19, 0.13, 0.06], [0.1, 0.22, 0.07, 0.05],
+      [-0.18, -0.12, 0.06, 0.1],
+    ];
+    rustPatches.forEach(([patchX, patchY, patchW, patchH], patchIndex) => {
+      const patch = box(patchW, patchH, 0.012, patchIndex % 2 ? 'rustOrange' : 'rustBrown',
+        [patchX * bulk, patchY, 0.19], 'matte');
+      patch.rotation.z = patchIndex * 0.35 - 0.5;
+      chest.add(patch);
+    });
+    [[-0.16, 0.05, 0.7], [0.12, 0.12, -0.5], [0.03, -0.13, 0.9]].forEach(([scratchX, scratchY, scratchRot]) => {
+      const scratch = box(0.11, 0.008, 0.01, 'steelBlack', [scratchX * bulk, scratchY, 0.196], 'metal');
+      scratch.rotation.z = scratchRot;
+      chest.add(scratch);
+    });
+    const dent = ball(0.055, 0.045, 0.02, 'ironDark', [0.17 * bulk, -0.22, 0.17], 'metal', 7, 5);
+    chest.add(dent);
+    const repairStrap = box(0.05, 0.34, 0.018, 'leatherDark', [-0.19 * bulk, -0.02, 0.17], 'cloth');
+    repairStrap.rotation.z = 0.18;
+    chest.add(repairStrap);
+  }
   return chest;
 }
 
@@ -386,5 +419,34 @@ export function createArmorPlate(): THREE.Group {
     shoulderSpike.rotation.z = -0.7 * sideSign;
     armor.add(shoulderSpike);
   });
+  return armor;
+}
+
+// STARTING armor (lowest tier): worn/chipped/rusty breastplate,
+// frayed lamellar with faded lacing, one smaller scavenged sode,
+// rope-dark obi. Better armor comes from loot/vendor later.
+export function createArmorRoninWorn(): THREE.Group {
+  const armor = new THREE.Group();
+  const style: LamellarStyle = {
+    plateKey: 'ironDark',
+    plateAltKey: 'rustBrown',
+    lacingKey: 'clothFaded',
+  };
+  armor.add(breastplate('ironDark', 'iron', 'leatherDark', 0.92, true));
+  armor.add(sode(-1, style, 0.82));
+  armor.add(sode(1, style, 0.72)); // scavenged, smaller, hangs crooked
+  const crookedSode = armor.children[armor.children.length - 1];
+  crookedSode.rotation.z = 0.09;
+  armor.add(lamellarSkirt({ plateKey: 'ironDark', plateAltKey: 'leatherDark', lacingKey: 'clothFaded' }, 3));
+  armor.add(obiSash('clothFaded', 'leatherDark'));
+  // Frayed cord ends + a torn cloth patch at the waist.
+  [-0.16, 0.19].forEach((cordX, cordIndex) => {
+    const frayedCord = cylinder(0.006, 0.01, 0.22, 4, 'clothFaded', [cordX, -0.42, 0.19], 'cloth');
+    frayedCord.rotation.z = cordIndex === 0 ? 0.22 : -0.3;
+    armor.add(frayedCord);
+  });
+  const waistPatch = box(0.13, 0.16, 0.02, 'clothGrey', [0.17, -0.34, 0.16], 'cloth');
+  waistPatch.rotation.z = -0.12;
+  armor.add(waistPatch);
   return armor;
 }

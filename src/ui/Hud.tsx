@@ -146,7 +146,7 @@ export function Hud({
     >
       {/* Boss bar — top of screen, Diablo-style. Name, rank, HP, poise. */}
       {engineState?.boss && !menuOpen && (
-        <div className="pointer-events-none absolute inset-x-0 top-3 mx-auto w-full max-w-xl px-4">
+        <div className="hud-boss-bar pointer-events-none absolute inset-x-0 mx-auto w-full max-w-xl px-4">
           <p className="text-center text-[10px] font-bold tracking-[0.35em] text-red-400/90 uppercase drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
             {engineState.boss.rankTitle}
           </p>
@@ -201,7 +201,7 @@ export function Hud({
           type="button"
           data-hud-control
           onClick={() => setMenu(true)}
-          className="pointer-events-auto absolute top-3 right-3 rounded-full border border-stone-500/40 bg-black/45 px-3.5 py-1.5 text-[11px] font-bold tracking-widest text-stone-200 uppercase backdrop-blur-sm transition-opacity duration-700 hover:bg-black/70"
+          className="hud-menu-button pointer-events-auto absolute rounded-full border border-stone-500/40 bg-black/45 px-3.5 py-1.5 text-[11px] font-bold tracking-widest text-stone-200 uppercase backdrop-blur-sm transition-opacity duration-700 hover:bg-black/70"
           style={{ opacity: controlsOpacity }}
         >
           {COPY.menuButton}
@@ -214,7 +214,7 @@ export function Hud({
       {/* Minimap only if the player opted in from the menu. */}
       {showMinimap && !menuOpen && (
         <div
-          className="pointer-events-none absolute top-14 right-3 origin-top-right scale-[0.62] opacity-80 md:scale-90"
+          className="hud-minimap pointer-events-none absolute origin-top-right scale-[0.62] opacity-80 md:scale-90"
           aria-label={COPY.minimapLabel}
         >
           <Minimap state={minimapState} />
@@ -238,7 +238,7 @@ export function Hud({
       )}
 
       {/* Interaction panels (event / dialogue / talk) — only while used. */}
-      <div className="absolute inset-x-0 bottom-36 flex flex-col items-center px-3">
+      <div className="hud-interaction-panel absolute inset-x-0 flex flex-col items-center px-3">
         {engineState?.executable && !engineState.boss?.finisherReady && !menuOpen && (
           <p className="mb-2 rounded-full bg-red-950/80 px-3 py-1 text-center text-[11px] font-bold text-red-100">
             {COPY.executePrompt}: {engineState.executable.executionName} (
@@ -246,7 +246,7 @@ export function Hud({
           </p>
         )}
         {engineState?.activeEvent && !menuOpen && (
-          <div className="pointer-events-auto w-full max-w-md rounded-lg border border-amber-700/60 bg-black/80 px-4 py-3 backdrop-blur-sm">
+          <div className="hud-dialogue-panel pointer-events-auto w-full max-w-md rounded-lg border border-amber-700/60 bg-black/80 px-4 py-3 backdrop-blur-sm">
             <p className="text-[10px] font-bold tracking-widest text-amber-400 uppercase">
               {COPY.eventLabel}
             </p>
@@ -275,7 +275,7 @@ export function Hud({
         {engineState?.dialogue && !menuOpen && (
           <div
             data-hud-control
-            className="pointer-events-auto w-full max-w-lg rounded-lg border border-amber-700/60 bg-black/85 px-4 py-3 backdrop-blur-sm"
+            className="hud-dialogue-panel pointer-events-auto w-full max-w-lg rounded-lg border border-amber-700/60 bg-black/85 px-4 py-3 backdrop-blur-sm"
           >
             <p className="text-sm font-black text-amber-100">
               {engineState.dialogue.npcName}
@@ -333,7 +333,7 @@ export function Hud({
       {/* Bottom controls: joystick, health orb, skills, potion, attack. */}
       {!menuOpen && (
         <div
-          className="absolute inset-x-0 bottom-0 flex items-end justify-between p-4 transition-opacity duration-700"
+          className="hud-bottom-controls absolute inset-x-0 bottom-0 flex items-end justify-between transition-opacity duration-700"
           style={{ opacity: controlsOpacity }}
         >
           <div className="flex items-end gap-3">
@@ -341,7 +341,7 @@ export function Hud({
               data-hud-control
               role="application"
               aria-label="Move joystick"
-              className="pointer-events-auto relative h-28 w-28 touch-none rounded-full border border-stone-400/30 bg-black/30 backdrop-blur-[2px] select-none"
+              className="hud-joystick pointer-events-auto relative h-28 w-28 touch-none rounded-full border border-stone-400/30 bg-black/30 backdrop-blur-[2px] select-none"
               onPointerDown={(event) => {
                 joystickPointerId.current = event.pointerId;
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -356,7 +356,7 @@ export function Hud({
               onPointerCancel={releaseJoystick}
             >
               <div
-                className="absolute top-1/2 left-1/2 h-12 w-12 rounded-full border border-stone-300/40 bg-stone-700/60"
+                className="hud-joystick-knob absolute top-1/2 left-1/2 h-12 w-12 rounded-full border border-stone-300/40 bg-stone-700/60"
                 style={{
                   transform: `translate(calc(-50% + ${joystickKnob.offsetX}px), calc(-50% + ${joystickKnob.offsetY}px))`,
                 }}
@@ -365,7 +365,7 @@ export function Hud({
             {/* Health orb, Diablo-style. */}
             <div className="flex flex-col items-center gap-1 pb-1">
               <div
-                className="relative h-16 w-16 overflow-hidden rounded-full border-2 border-stone-500/50 bg-black/60 shadow-[0_4px_16px_rgba(0,0,0,0.8)]"
+                className="hud-health-orb relative h-16 w-16 overflow-hidden rounded-full border-2 border-stone-500/50 bg-black/60 shadow-[0_4px_16px_rgba(0,0,0,0.8)]"
                 aria-label={`${COPY.healthLabel} ${engineState?.heroHealth ?? 0}/${engineState?.heroMaxHealth ?? 0}`}
               >
                 <div
@@ -419,7 +419,7 @@ export function Hud({
                       title={`${skill.name} — ${skill.description}`}
                       disabled={cooldownRemaining > 0}
                       onClick={() => onUseSkill(skill.id)}
-                      className="relative h-12 w-12 overflow-hidden rounded-full border border-emerald-400/40 bg-emerald-950/65 text-[10px] font-black tracking-wide text-emerald-100 backdrop-blur-[2px] hover:bg-emerald-900/75 disabled:text-stone-400"
+                      className="hud-skill-button relative h-12 w-12 overflow-hidden rounded-full border border-emerald-400/40 bg-emerald-950/65 text-[10px] font-black tracking-wide text-emerald-100 backdrop-blur-[2px] hover:bg-emerald-900/75 disabled:text-stone-400"
                     >
                       <span
                         className="absolute inset-x-0 bottom-0 bg-black/65"
@@ -439,7 +439,7 @@ export function Hud({
               <button
                 type="button"
                 aria-label={COPY.dodgeButton}
-                className="h-14 w-14 touch-none rounded-full border border-sky-400/45 bg-sky-950/65 text-[9px] font-black tracking-widest text-sky-100 backdrop-blur-[2px] select-none active:bg-sky-800/80"
+                className="hud-action-button h-14 w-14 touch-none rounded-full border border-sky-400/45 bg-sky-950/65 text-[9px] font-black tracking-widest text-sky-100 backdrop-blur-[2px] select-none active:bg-sky-800/80"
                 onPointerDown={(event) => {
                   event.preventDefault();
                   onDodge();
@@ -451,7 +451,7 @@ export function Hud({
               <button
                 type="button"
                 aria-label={COPY.blockButton}
-                className={`h-14 w-14 touch-none rounded-full border text-[9px] font-black tracking-widest backdrop-blur-[2px] select-none ${
+                className={`hud-action-button h-14 w-14 touch-none rounded-full border text-[9px] font-black tracking-widest backdrop-blur-[2px] select-none ${
                   engineState?.blocking
                     ? 'border-amber-300 bg-amber-700/85 text-amber-50'
                     : 'border-stone-400/45 bg-stone-900/65 text-stone-100 active:bg-stone-700/80'
@@ -484,7 +484,7 @@ export function Hud({
               <button
                 type="button"
                 aria-label={COPY.attackButton}
-                className="h-24 w-24 touch-none rounded-full border-2 border-amber-500/50 bg-amber-900/60 text-base font-black tracking-widest text-amber-50 backdrop-blur-[2px] select-none active:bg-amber-700/75 md:h-20 md:w-20"
+                className="hud-attack-button h-24 w-24 touch-none rounded-full border-2 border-amber-500/50 bg-amber-900/60 text-base font-black tracking-widest text-amber-50 backdrop-blur-[2px] select-none active:bg-amber-700/75 md:h-20 md:w-20"
                 onPointerDown={(event) => {
                   event.currentTarget.setPointerCapture(event.pointerId);
                   onAttackStart();
@@ -506,7 +506,7 @@ export function Hud({
           data-hud-control
           className="pointer-events-auto absolute inset-0 overflow-y-auto bg-black/72 backdrop-blur-sm"
         >
-          <div className="mx-auto w-full max-w-lg px-5 py-6">
+          <div className="hud-menu-panel mx-auto w-full max-w-lg px-5 py-6">
             <div className="flex items-center justify-between">
               <h1 className="text-xl font-black tracking-wide text-stone-100">{COPY.gameTitle}</h1>
               <button
