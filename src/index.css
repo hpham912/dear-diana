@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: #000;
+  overscroll-behavior: none;
+}
+
+canvas {
+  display: block;
+}
+
+/* Deflect screen pulse: white-gold vignette flash, unmistakable. */
+@keyframes deflect-flash {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+.deflect-flash {
+  animation: deflect-flash 0.38s ease-out forwards;
+  background: radial-gradient(ellipse at center, rgba(255, 233, 168, 0.22) 0%, rgba(255, 200, 80, 0.5) 78%, rgba(255, 170, 40, 0.75) 100%);
+}
