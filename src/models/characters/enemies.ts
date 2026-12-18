@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ball, box, cone, cylinder, limb, spike, taperedBox, torus } from '../helpers';
+import { ball, box, cone, contactShadow, cylinder, limb, spike, taperedBox, torus } from '../helpers';
 import { emissiveMaterial, PALETTE } from '../materials';
 import { createGlowSprite } from '../props/environment';
 import { createElderroot } from './bosses';
@@ -53,6 +53,8 @@ function finalizeRig(
       });
     }
   });
+  // Contact blob added after material cloning so hit-flash never tints it.
+  rig.group.add(contactShadow(Math.min(1.15, Math.max(0.38, rig.heightMeters * 0.34)), 0.42));
   return { knees: [], elbows: [], ...rig, flashMaterials };
 }
 

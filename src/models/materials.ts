@@ -12,11 +12,11 @@ export const PALETTE = {
   // Steel / iron (cool greys only)
   steelBlack: 0x23272c,
   steelDark: 0x333a41,
-  steel: 0x4d565f,
+  steel: 0x626e79,
   steelLight: 0x79838c,
   silver: 0xaeb6bd,
   ironDark: 0x2c3136,
-  iron: 0x4a5158,
+  iron: 0x5d676f,
   ironLight: 0x7d868f,
   steelBlue: 0x3d4a55,
   // Emerald accents
@@ -25,13 +25,21 @@ export const PALETTE = {
   emeraldBright: 0x1a6b42,
   emeraldPale: 0x3f9a6b,
   // Cloth / leather / skin / hair
-  leatherBrown: 0x4a3524,
+  leatherBrown: 0x6e4c2e,
   leatherDark: 0x2e2016,
   clothGrey: 0x45423d,
   clothDark: 0x27251f,
-  clothGreenDark: 0x243028,
-  skinPale: 0x9c7a5a,
-  skinShadow: 0x7a5c42,
+  clothGreenDark: 0x2c3d33,
+  heroCloth: 0x2c333e, // charcoal undercloth (dark sheet)
+  heroClothDark: 0x1f242c,
+  scarfDark: 0x1d2026,
+  clothBlack: 0x191c21,
+  obiRed: 0x8a161a,
+  obiRedDark: 0x6e1216,
+  skinPale: 0xb98a64, // base Renjiro warm tan (target image)
+  skinShadow: 0xa87e58,
+  skinHero: 0x7a5138, // shadowed hero face (Option 2 sheet)
+  skinHeroShadow: 0x543824,
   skinDeep: 0x5a4130,
   hairGrey: 0x707478,
   furDark: 0x1c1e21,
@@ -44,7 +52,7 @@ export const PALETTE = {
   bone: 0xb8b0a0,
   // World
   woodDark: 0x3d2c1e,
-  wood: 0x5a4230,
+  wood: 0x7d5c39,
   stoneDark: 0x35373b,
   stone: 0x4c4f54,
   stoneLight: 0x676b70,
@@ -74,8 +82,8 @@ export const PALETTE = {
   emberOrange: 0xd96a26,
   emberGlow: 0xff9a3c,
   bloodRed: 0x6e1f1f,
-  cordRed: 0x5e2a20,
-  capeDark: 0x33423a,
+  cordRed: 0x94402c,
+  capeDark: 0x23262c,
   capeRedDark: 0x3d1a1e,
   goldDull: 0x8a6f35,
   goldBright: 0xb08d3e,
@@ -110,13 +118,17 @@ export type PaletteKey = keyof typeof PALETTE;
 
 // Finish controls how a color responds to light. Steel needs metalness +
 // lower roughness or it reads as flat grey plastic; cloth/leather stay matte.
-export type MaterialFinish = 'matte' | 'metal' | 'polished' | 'cloth';
+export type MaterialFinish = 'matte' | 'metal' | 'polished' | 'cloth' | 'skin' | 'sheen';
 
 const FINISH_SETTINGS: Record<MaterialFinish, { roughness: number; metalness: number }> = {
   matte: { roughness: 0.92, metalness: 0.04 },
   cloth: { roughness: 1, metalness: 0 },
   metal: { roughness: 0.46, metalness: 0.62 },
   polished: { roughness: 0.28, metalness: 0.78 },
+  // Hero body finishes (base5): skin keeps a soft specular roll-off so
+  // the chest/arms read as flesh, hair/cloth sheen catches a rim line.
+  skin: { roughness: 0.58, metalness: 0 },
+  sheen: { roughness: 0.46, metalness: 0.06 },
 };
 
 const materialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -137,6 +149,52 @@ export function material(
     flatShading: true,
     roughness: settings.roughness,
     metalness: settings.metalness,
+  });
+  materialCache.set(cacheKey, created);
+  return created;
+}
+
+// Smooth-shaded variant (base5 hero): the target concept is soft
+// low-poly — flat facets on skin/cloth/hair read as a mannequin no
+// matter how good the silhouette is. Same shared cache, hero only;
+// the world/enemies keep the flat-shaded look above.
+export function smoothMaterial(
+  paletteKey: PaletteKey,
+  finish: MaterialFinish = 'cloth',
+): THREE.MeshStandardMaterial {
+  const cacheKey = `${paletteKey}:${finish}:smooth`;
+  const cached = materialCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const settings = FINISH_SETTINGS[finish];
+  const created = new THREE.MeshStandardMaterial({
+    color: PALETTE[paletteKey],
+    flatShading: false,
+    roughness: settings.roughness,
+    metalness: settings.metalness,
+  });
+  materialCache.set(cacheKey, created);
+  return created;
+}
+
+// Smooth double-sided variant for robe shell, sash tails, hakama hems.
+export function smoothSheetMaterial(
+  paletteKey: PaletteKey,
+  finish: MaterialFinish = 'cloth',
+): THREE.MeshStandardMaterial {
+  const cacheKey = `${paletteKey}:${finish}:smooth-sheet`;
+  const cached = materialCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const settings = FINISH_SETTINGS[finish];
+  const created = new THREE.MeshStandardMaterial({
+    color: PALETTE[paletteKey],
+    flatShading: false,
+    roughness: settings.roughness,
+    metalness: settings.metalness,
+    side: THREE.DoubleSide,
   });
   materialCache.set(cacheKey, created);
   return created;

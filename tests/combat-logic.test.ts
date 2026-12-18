@@ -2,7 +2,12 @@
 // finishers/executions data, quests, towns, charge math.
 // Run: npx esbuild tests/combat-logic.test.ts --bundle --platform=node
 //        --format=esm --outfile=/tmp/combat-test.mjs && node /tmp/combat-test.mjs
+import { KAYKIT_CLIPS } from '../src/game/animation/kaykit-clips';
+import { LocomotionClips, sampleClip } from '../src/game/animation/clip-player';
 import { enemyById } from '../src/data/enemies';
+import { ITEMS, STARTING_GEAR, itemsForSlot } from '../src/data/items';
+import { EQUIPMENT_SLOTS } from '../src/game/types';
+import { EQUIPMENT_MODELS } from '../src/models/equipment/registry';
 import { combatContactSfx, isMetallicSfx, sfxById } from '../src/data/audio';
 import {
   DEFENSE,
@@ -16,6 +21,7 @@ import {
   resolveComboInput,
 } from '../src/data/combos';
 import { ACT1_BOSSES } from '../src/data/bosses';
+import { skillById } from '../src/data/skills';
 import { movesetForBoss, bossPhaseForHealth } from '../src/data/boss-moves';
 import { BOSS_FINISHERS, EXECUTION_RULES, executionForEnemy } from '../src/data/finishers';
 import { chargeFractionForHold, heavyDamageMultiplier, heavyPoiseDamage } from '../src/data/attacks';
@@ -333,6 +339,79 @@ const hero = { x: 0, z: 0, alive: true };
     sfxById('poise-break').recipe === 'thump'
     && sfxById('guard-break').recipe === 'thump'
     && sfxById('posture-break').recipe === 'thump');
+}
+
+// Skill power floor: skills must feel stronger than basic attacks
+// and come back fast enough to use every pack.
+{
+  const whirlwind = skillById('whirlwind')!;
+  const dash = skillById('dash-strike')!;
+  const slam = skillById('ember-slam')!;
+  check('whirlwind multi-tick power + radius + cooldown',
+    whirlwind.damageMultiplier >= 1.9 && whirlwind.radiusMeters >= 2.8
+    && whirlwind.cooldownSeconds <= 5 && whirlwind.poiseDamage >= 120);
+  check('dash strike power + short cooldown',
+    dash.damageMultiplier >= 1.8 && dash.cooldownSeconds <= 3);
+  check('ember slam is the big capstone',
+    slam.damageMultiplier >= 3.2 && slam.radiusMeters >= 3.6
+    && slam.poiseDamage >= 240 && slam.cooldownSeconds <= 8);
+  check('slash tear gains punch above whoosh',
+    sfxById('impact-flesh').gain > sfxById('sword-light').gain * 2
+    && sfxById('impact-flesh-heavy').gain >= 0.85);
+}
+
+// Baked KayKit CC0 clips: present, normalized, root translation stripped.
+{
+  const required = ['idle', 'walk', 'run', 'sprint', 'attack1', 'attack2',
+    'attack3', 'stab', 'heavy', 'hit', 'death', 'dodge', 'block', 'blockHit'];
+  check('kaykit clips baked', required.every((name) => KAYKIT_CLIPS[name]?.duration > 0));
+  check('kaykit quaternions normalized + 13 joints', required.every((name) => {
+    const clip = KAYKIT_CLIPS[name];
+    return Object.keys(clip.joints).length === 13 && Object.values(clip.joints)
+      .every((frames) => frames.every((q) =>
+        Math.abs(Math.hypot(q[0], q[1], q[2], q[3]) - 1) < 0.01));
+  }));
+  check('kaykit root forward translation stripped', required.every((name) =>
+    KAYKIT_CLIPS[name].bodyPos.every((pos) => pos[2] === 0)));
+  const locomotion = new LocomotionClips();
+  locomotion.advance(0.5, 4.2);
+  const runPose = locomotion.pose(4.2);
+  check('locomotion blend pose has all joints', runPose.joints.size === 13);
+  check('attack clip samples', sampleClip('attack1', 0.4).joints.size === 13);
+  // Corrected arm retarget: swing variation is fore-aft (Z), not
+  // inward across the torso (the old absolute quats put both arms
+  // inside the body while running — Hoang's report).
+  const armDirZ = (clipName: string, joint: string): number[] => {
+    const clip = KAYKIT_CLIPS[clipName];
+    const values: number[] = [];
+    for (let frame = 0; frame < 20; frame += 1) {
+      const pose = sampleClip(clipName, (frame / 20) * clip.duration);
+      const variation = pose.armVariation.get(joint);
+      if (!variation) continue;
+      const direction = { x: 0, y: -1, z: 0 };
+      const rotated = direction;
+      // Apply quaternion to (0,-1,0) without importing three here.
+      const { x, y, z, w } = variation;
+      const tx = 2 * (y * rotated.z - z * rotated.y);
+      const ty = 2 * (z * rotated.x - x * rotated.z);
+      const tz = 2 * (x * rotated.y - y * rotated.x);
+      values.push(rotated.z + w * tz + (x * ty - y * tx));
+    }
+    return values;
+  };
+  const walkSwing = armDirZ('walk', 'shoulderR');
+  check('walk arm swing is fore-aft', Math.max(...walkSwing) > 0.3 && Math.min(...walkSwing) < -0.3);
+  const runBend = sampleClip('run', 0.3).elbowBend.get('elbowR') ?? 0;
+  check('run elbow actually bends', runBend > 0.6 && runBend < 1.6);
+  check('whirlwind wind sfx exists', sfxById('wind-whirl').durationSeconds >= 0.8);
+  // Modular equipment standard: 8 slots, every slot has items,
+  // every item has a registered model, starting set covers armor.
+  check('eight equipment slots', EQUIPMENT_SLOTS.length === 8);
+  check('every slot has items', EQUIPMENT_SLOTS.every((slot) => itemsForSlot(slot).length > 0));
+  check('every item model registered', ITEMS.every((item) => Boolean(EQUIPMENT_MODELS[item.modelKey])));
+  check('starting gear covers pants/boots/gloves',
+    Boolean(STARTING_GEAR.legs && STARTING_GEAR.boots && STARTING_GEAR.gloves && STARTING_GEAR.chest));
+  check('hat shares head slot', itemsForSlot('head').some((item) => item.id === 'hat-kasa'));
 }
 
 console.log(`\nAll ${passed} checks passed.`);

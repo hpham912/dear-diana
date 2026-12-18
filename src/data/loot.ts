@@ -57,12 +57,12 @@ export const AFFIXES: AffixDefinition[] = [
   { id: 'of-the-shrine', label: 'of the Shrine', position: 'suffix', statKey: 'bonusSpirit', minValue: 2, maxValue: 5, format: (value) => `+${flat(value)} Spirit` },
   { id: 'sturdy', label: 'Sturdy', position: 'prefix', statKey: 'bonusMaxHealth', minValue: 10, maxValue: 28, format: (value) => `+${flat(value)} Max HP` },
   { id: 'keen', label: 'Keen', position: 'prefix', statKey: 'bonusCritChance', minValue: 0.02, maxValue: 0.05, format: (value) => `+${percent(value)} Crit Chance`, allowedSlots: ['rightHand', 'head'] },
-  { id: 'swift', label: 'Swift', position: 'prefix', statKey: 'bonusMoveSpeedPercent', minValue: 3, maxValue: 7, format: (value) => `+${flat(value)}% Move Speed`, allowedSlots: ['back', 'chest'] },
+  { id: 'swift', label: 'Swift', position: 'prefix', statKey: 'bonusMoveSpeedPercent', minValue: 3, maxValue: 7, format: (value) => `+${flat(value)}% Move Speed`, allowedSlots: ['back', 'chest', 'boots', 'legs'] },
   { id: 'ember-touched', label: 'Ember-Touched', position: 'prefix', statKey: 'emberDamage', minValue: 2, maxValue: 6, format: (value) => `+${flat(value)} Ember Damage`, allowedSlots: ['rightHand'] },
   { id: 'of-embers', label: 'of Embers', position: 'suffix', statKey: 'bonusSkillDamagePercent', minValue: 4, maxValue: 10, format: (value) => `+${flat(value)}% Skill Damage` },
   { id: 'of-the-bell', label: 'of the Bell', position: 'suffix', statKey: 'bonusCooldownReductionPercent', minValue: 3, maxValue: 7, format: (value) => `-${flat(value)}% Skill Cooldowns`, allowedSlots: ['head', 'back'] },
   { id: 'vampiric', label: 'Vampiric', position: 'prefix', statKey: 'lifeOnHit', minValue: 1, maxValue: 3, format: (value) => `+${flat(value)} Life on Hit`, allowedSlots: ['rightHand'] },
-  { id: 'reinforced', label: 'Reinforced', position: 'prefix', statKey: 'defense', minValue: 2, maxValue: 6, format: (value) => `+${flat(value)} Defense`, allowedSlots: ['chest', 'head', 'leftHand'] },
+  { id: 'reinforced', label: 'Reinforced', position: 'prefix', statKey: 'defense', minValue: 2, maxValue: 6, format: (value) => `+${flat(value)} Defense`, allowedSlots: ['chest', 'head', 'leftHand', 'legs', 'boots', 'gloves'] },
   { id: 'of-warding', label: 'of Warding', position: 'suffix', statKey: 'blockChance', minValue: 0.03, maxValue: 0.07, format: (value) => `+${percent(value)} Block Chance`, allowedSlots: ['leftHand'] },
 ];
 

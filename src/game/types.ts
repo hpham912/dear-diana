@@ -1,5 +1,13 @@
 // Shared game types. Equipment slots are the attach points on the hero rig.
-export type EquipmentSlot = 'rightHand' | 'leftHand' | 'head' | 'chest' | 'back';
+// Modular standard: base body first, every armor piece separate —
+// helmet/hat, chest, pants, boots, gloves, shield, sword, cape.
+export type EquipmentSlot =
+  | 'rightHand' | 'leftHand' | 'head' | 'chest'
+  | 'legs' | 'boots' | 'gloves' | 'back';
+
+export const EQUIPMENT_SLOTS: EquipmentSlot[] = [
+  'rightHand', 'leftHand', 'head', 'chest', 'legs', 'boots', 'gloves', 'back',
+];
 
 export type HeroAnimationState = 'idle' | 'walk' | 'run' | 'attack';
 

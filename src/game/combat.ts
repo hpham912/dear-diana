@@ -51,7 +51,7 @@ export interface CombatHooks {
   onBossDefeated(bossId: string): void;
   onBossIntro(bossId: string): void;
   onFinisherReady(bossId: string): void;
-  onJuice(kind: JuiceKind): void;
+  onJuice(kind: JuiceKind, intensity?: number): void;
 }
 
 export interface HeroCombatState {
@@ -71,6 +71,9 @@ export interface HeroStrikeOptions {
   poiseDamage: number;
   knockbackForce: number;
   heavy?: boolean;
+  // Combo-tree finisher / skill capstone: explosion ring + bigger juice.
+  finisher?: boolean;
+  fxColorHex?: number;
   critChance: number;
   critDamageMultiplier: number;
 }
@@ -78,6 +81,7 @@ export interface HeroStrikeOptions {
 export interface HeroStrikeResult {
   hits: number;
   kills: number;
+  crits?: number;
   guardBroken: boolean;
   staggered: boolean;
 }
@@ -90,6 +94,7 @@ interface Entity {
   smoothedSpeed: number;
   flashSeconds: number;
   flashColorHex: number;
+  baseScale: number;
   deathSeconds: number;
   baseBodyY: number;
   baseBodyRotationX: number;
@@ -155,6 +160,8 @@ interface Particle {
 interface DamageNumber {
   sprite: THREE.Sprite;
   lifeSeconds: number;
+  baseScaleX: number;
+  baseScaleY: number;
 }
 
 const TELEGRAPH_COLOR = 0xc0392b;
@@ -182,6 +189,15 @@ export interface CombatSystem {
   getExecutable(hero: HeroCombatState): Agent | null;
   // Execute an enemy outright (engine handles anim/XP/loot/invuln).
   executeAgent(agentId: number): EnemyDefinition | null;
+  // Spectacle FX for hero skills/combo finishers (rings, discs, bursts).
+  spawnSkillFx(
+    kind: 'whirlwind' | 'dash' | 'slam' | 'slash' | 'finisher',
+    x: number,
+    z: number,
+    facingRadians: number,
+    radiusMeters: number,
+    colorHex: number,
+  ): void;
 }
 
 export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): CombatSystem {
@@ -245,7 +261,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
   ): void {
     for (let particleIndex = 0; particleIndex < count; particleIndex += 1) {
       const mesh = new THREE.Mesh(
-        new THREE.TetrahedronGeometry(0.05 + Math.random() * 0.05),
+        new THREE.TetrahedronGeometry(0.07 + Math.random() * 0.08),
         new THREE.MeshBasicMaterial({ color: colorHex, transparent: true }),
       );
       mesh.position.set(x, y, z);
@@ -293,7 +309,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     sprite.position.set(x + (Math.random() - 0.5) * 0.5, y, z);
     sprite.scale.set(1.1 * scale, 0.55 * scale, 1);
     scene.add(sprite);
-    damageNumbers.push({ sprite, lifeSeconds: 0 });
+    damageNumbers.push({ sprite, lifeSeconds: 0, baseScaleX: sprite.scale.x, baseScaleY: sprite.scale.y });
   }
 
   function spawnTextSprite(
@@ -317,11 +333,12 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     sprite.position.set(x, y, z);
     sprite.scale.set(1.6 * scale, 0.8 * scale, 1);
     scene.add(sprite);
-    damageNumbers.push({ sprite, lifeSeconds: 0 });
+    damageNumbers.push({ sprite, lifeSeconds: 0, baseScaleX: sprite.scale.x, baseScaleY: sprite.scale.y });
   }
 
   function shockwaveRing(x: number, z: number, radiusMeters: number, colorHex: number): void {
-    const mesh = ringMesh(radiusMeters, colorHex, 0.75);
+    const mesh = ringMesh(radiusMeters, colorHex, 0.9);
+    (mesh.material as THREE.MeshBasicMaterial).blending = THREE.AdditiveBlending;
     mesh.position.set(x, 0.05, z);
     mesh.scale.setScalar(0.25);
     scene.add(mesh);
@@ -335,7 +352,106 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
       lifeSeconds: 0,
       maxLifeSeconds: 0.4,
     });
-    mesh.userData.expandTo = 1;
+    mesh.userData.expandTo = 1.25;
+  }
+
+  // Directional spray: blood/corruption flies away from the blade.
+  function burstDirectional(
+    x: number, y: number, z: number, colorHex: number, count: number,
+    dirX: number, dirZ: number, speed: number,
+  ): void {
+    for (let i = 0; i < count; i += 1) {
+      const mesh = new THREE.Mesh(
+        new THREE.TetrahedronGeometry(0.06 + Math.random() * 0.09),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true }),
+      );
+      mesh.position.set(x, y, z);
+      const spread = (Math.random() - 0.5) * 1.5;
+      const cos = Math.cos(spread); const sin = Math.sin(spread);
+      const vx = dirX * cos - dirZ * sin; const vz = dirX * sin + dirZ * cos;
+      const power = speed * (0.55 + Math.random() * 0.9);
+      particles.push({
+        mesh, velocityX: vx * power, velocityY: 1.2 + Math.random() * speed * 0.8,
+        velocityZ: vz * power, lifeSeconds: 0, maxLifeSeconds: 0.5 + Math.random() * 0.45,
+      });
+      scene.add(mesh);
+    }
+  }
+
+  // Orbiting wind debris for whirlwind: streaks, leaves and dust
+  // circling the hero and rising — swirling wind, no flat ring.
+  function spawnWindOrbiters(x: number, z: number, radiusMeters: number): void {
+    const leafColors = [0x4d7c3a, 0x6d9c46, 0x8a6b35];
+    for (let index = 0; index < 34; index += 1) {
+      const kind = index % 3;
+      const mesh = kind === 0
+        ? new THREE.Mesh(
+          new THREE.BoxGeometry(0.44, 0.014, 0.04),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff, transparent: true, opacity: 0.9,
+            depthWrite: false, blending: THREE.AdditiveBlending,
+          }),
+        )
+        : kind === 1
+          ? new THREE.Mesh(
+            new THREE.PlaneGeometry(0.14, 0.09),
+            new THREE.MeshBasicMaterial({
+              color: leafColors[index % leafColors.length],
+              side: THREE.DoubleSide, transparent: true,
+            }),
+          )
+          : new THREE.Mesh(
+            new THREE.SphereGeometry(0.05, 6, 5),
+            new THREE.MeshBasicMaterial({
+              color: 0xcbb98f, transparent: true, opacity: 0.45, depthWrite: false,
+            }),
+          );
+      const angle = Math.random() * Math.PI * 2;
+      const radius = radiusMeters * (0.35 + Math.random() * 0.6);
+      mesh.position.set(x + Math.cos(angle) * radius, 0.2 + Math.random() * 1.5, z + Math.sin(angle) * radius);
+      mesh.userData.orbit = {
+        centerX: x, centerZ: z, radius, angle,
+        speed: 7 + Math.random() * 5, rise: 0.7 + Math.random() * 0.9,
+        tumble: Math.random() * Math.PI * 2,
+      };
+      scene.add(mesh);
+      particles.push({
+        mesh, velocityX: 0, velocityY: 0, velocityZ: 0,
+        lifeSeconds: 0, maxLifeSeconds: 0.55 + Math.random() * 0.35,
+      });
+    }
+  }
+
+  function spawnSkillFx(
+    kind: 'whirlwind' | 'dash' | 'slam' | 'slash' | 'finisher',
+    x: number, z: number, facingRadians: number, radiusMeters: number, colorHex: number,
+  ): void {
+    const facingX = Math.sin(facingRadians); const facingZ = Math.cos(facingRadians);
+    if (kind === 'whirlwind') {
+      // Swirling wind only: orbiting streaks/leaves/dust + a low
+      // dust burst at the feet. No flat circle/ring.
+      spawnWindOrbiters(x, z, radiusMeters);
+      burstParticles(x, 0.25, z, 0x8a7a5a, 14, 2.2);
+    } else if (kind === 'slam' || kind === 'finisher') {
+      shockwaveRing(x, z, radiusMeters, colorHex);
+      shockwaveRing(x, z, radiusMeters * 1.35, 0xffd76a);
+      const disc = discMesh(radiusMeters * 0.9, colorHex, 0.4);
+      (disc.material as THREE.MeshBasicMaterial).blending = THREE.AdditiveBlending;
+      disc.position.set(x, 0.06, z); scene.add(disc);
+      particles.push({ mesh: disc, velocityX: 0, velocityY: 0, velocityZ: 0, lifeSeconds: 0, maxLifeSeconds: 0.35 });
+      burstParticles(x, 0.5, z, 0xff8a3c, 34, 4.2);
+      burstParticles(x, 0.3, z, 0x5a4230, 26, 3.2);
+      burstDirectional(x, 0.8, z, 0xffd76a, 18, facingX, facingZ, 4.5);
+    } else if (kind === 'dash') {
+      // Streak behind the lunge path.
+      for (let step = 0; step < 5; step += 1) {
+        burstParticles(x - facingX * step * 0.55, 1, z - facingZ * step * 0.55, colorHex, 7, 1.1);
+      }
+      shockwaveRing(x, z, radiusMeters * 0.8, colorHex);
+    } else {
+      burstDirectional(x, 1.1, z, colorHex, 16, facingX, facingZ, 3.4);
+      shockwaveRing(x + facingX * 0.8, z + facingZ * 0.8, radiusMeters * 0.75, colorHex);
+    }
   }
 
   // --- Spawning -------------------------------------------------------
@@ -359,6 +475,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
       smoothedSpeed: 0,
       flashSeconds: 0,
       flashColorHex: 0xffffff,
+      baseScale: scale,
       deathSeconds: 0,
       baseBodyY: rig.body.position.y,
       baseBodyRotationX: rig.body.rotation.x,
@@ -994,7 +1111,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
   // --- Hero strikes ---------------------------------------------------
 
   function flashEntity(entity: Entity, colorHex: number): void {
-    entity.flashSeconds = 0.09;
+    entity.flashSeconds = 0.14;
     entity.flashColorHex = colorHex;
   }
 
@@ -1050,7 +1167,8 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
         case 'death': {
           removeTelegraph(agent.agentId);
           entity.deathSeconds = 0;
-          burstParticles(agent.x, 0.9, agent.z, 0x6e1f1f, agent.isBoss ? 42 : 20, 3);
+          burstParticles(agent.x, 0.9, agent.z, 0x8a1f1f, agent.isBoss ? 64 : 32, 3.8);
+          shockwaveRing(agent.x, agent.z, agent.isBoss ? 3 : 1.6, 0x2aff7a);
           burstParticles(agent.x, 0.9, agent.z, 0x1a6b42, 12, 2);
           hooks.onJuice('kill');
           hooks.onEnemyKilled(agent, entity.definition);
@@ -1140,25 +1258,32 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
         }
       }
       flashEntity(entity, critical ? 0xff9a3c : 0xffffff);
+      if (critical) result.crits = (result.crits ?? 0) + 1;
       spawnDamageNumber(
         agent.x,
-        entity.rig.heightMeters * 0.85,
+        entity.rig.heightMeters * 0.9,
         agent.z,
         damageResult.appliedDamage,
-        critical ? '#ff9a3c' : options.heavy ? '#ffd60a' : '#f5f0e6',
-        critical || options.heavy ? 1.25 : 0.95,
+        critical ? '#ff7a1a' : options.heavy ? '#ffd60a' : '#ffffff',
+        critical ? 2 : options.heavy || options.finisher ? 1.55 : 1.15,
       );
-      burstParticles(
-        agent.x,
-        entity.rig.heightMeters * 0.6,
-        agent.z,
-        0x6e1f1f,
-        options.heavy ? 14 : 7,
-        options.heavy ? 3 : 2,
-      );
+      const hitY = entity.rig.heightMeters * 0.62;
+      const power = options.finisher ? 1.7 : options.heavy ? 1.35 : 1;
+      burstDirectional(agent.x, hitY, agent.z, 0x8a1f1f,
+        Math.round((options.heavy ? 20 : 12) * power),
+        knockbackDirectionX, knockbackDirectionZ, 3.4 * power);
+      burstDirectional(agent.x, hitY, agent.z, 0x2aff7a,
+        Math.round(7 * power), knockbackDirectionX, knockbackDirectionZ, 2.8 * power);
+      burstParticles(agent.x, hitY, agent.z, 0xffffff, critical ? 12 : 5, 2.6);
+      if (critical) shockwaveRing(agent.x, agent.z, 1.1, 0xff9a3c);
     });
     if (result.hits > 0) {
-      hooks.onJuice(options.heavy ? 'heavy-hit' : 'hit');
+      const intensity = result.hits + (result.crits ?? 0) * 1.5 + (options.finisher ? 2 : 0);
+      hooks.onJuice(options.heavy || options.finisher ? 'heavy-hit' : 'hit', intensity);
+      if (options.finisher) {
+        spawnSkillFx('finisher', options.x, options.z, options.facingRadians,
+          options.radiusMeters, options.fxColorHex ?? 0xff8a3c);
+      }
     }
     processAgentEvents(events, { x: options.x, z: options.z, facingRadians: options.facingRadians, alive: true });
     return result;
@@ -1175,6 +1300,13 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
 
     // Hit flash / telegraph pulse.
     entity.flashSeconds = Math.max(0, entity.flashSeconds - deltaSeconds);
+    // Hit recoil punch: quick squash-pop so impacts read on the body.
+    const recoil = entity.flashSeconds > 0 ? Math.sin((entity.flashSeconds / 0.14) * Math.PI) : 0;
+    rig.group.scale.set(
+      entity.baseScale * (1 + recoil * 0.1),
+      entity.baseScale * (1 - recoil * 0.07),
+      entity.baseScale * (1 + recoil * 0.1),
+    );
     const telegraphPulse =
       agent.state === 'windup'
         ? 0.35 + Math.sin(agent.elapsedSeconds * 22) * 0.25
@@ -1182,7 +1314,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     rig.flashMaterials.forEach((flash) => {
       if (entity.flashSeconds > 0) {
         flash.material.emissive.setHex(entity.flashColorHex);
-        flash.material.emissiveIntensity = 1.6;
+        flash.material.emissiveIntensity = 2.4;
       } else if (telegraphPulse > 0) {
         flash.material.emissive.setHex(TELEGRAPH_COLOR);
         flash.material.emissiveIntensity = telegraphPulse;
@@ -1659,16 +1791,34 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     for (let index = particles.length - 1; index >= 0; index -= 1) {
       const particle = particles[index];
       particle.lifeSeconds += deltaSeconds;
-      particle.velocityY -= 9 * deltaSeconds;
-      particle.mesh.position.x += particle.velocityX * deltaSeconds;
-      particle.mesh.position.y = Math.max(
-        0.04,
-        particle.mesh.position.y + particle.velocityY * deltaSeconds,
-      );
-      particle.mesh.position.z += particle.velocityZ * deltaSeconds;
+      const orbit = particle.mesh.userData.orbit as
+        | { centerX: number; centerZ: number; radius: number; angle: number; speed: number; rise: number; tumble: number }
+        | undefined;
+      if (orbit) {
+        orbit.angle += orbit.speed * deltaSeconds;
+        orbit.radius += deltaSeconds * 0.55;
+        particle.mesh.position.set(
+          orbit.centerX + Math.cos(orbit.angle) * orbit.radius,
+          particle.mesh.position.y + orbit.rise * deltaSeconds,
+          orbit.centerZ + Math.sin(orbit.angle) * orbit.radius,
+        );
+        particle.mesh.rotation.set(
+          orbit.tumble + particle.lifeSeconds * 6,
+          -orbit.angle,
+          particle.lifeSeconds * 4,
+        );
+      } else {
+        particle.velocityY -= 9 * deltaSeconds;
+        particle.mesh.position.x += particle.velocityX * deltaSeconds;
+        particle.mesh.position.y = Math.max(
+          0.04,
+          particle.mesh.position.y + particle.velocityY * deltaSeconds,
+        );
+        particle.mesh.position.z += particle.velocityZ * deltaSeconds;
+      }
       if (particle.mesh.userData.expandTo) {
         const expandProgress = particle.lifeSeconds / particle.maxLifeSeconds;
-        particle.mesh.scale.setScalar(0.25 + expandProgress * 0.95);
+        particle.mesh.scale.setScalar(0.2 + expandProgress * ((particle.mesh.userData.expandTo as number) - 0.2));
         particle.mesh.position.y = 0.05;
       }
       const material = particle.mesh.material as THREE.MeshBasicMaterial;
@@ -1681,10 +1831,12 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     for (let index = damageNumbers.length - 1; index >= 0; index -= 1) {
       const number = damageNumbers[index];
       number.lifeSeconds += deltaSeconds;
-      number.sprite.position.y += deltaSeconds * 1.1;
+      number.sprite.position.y += deltaSeconds * 1.35;
+      const pop = 1 + Math.max(0, 0.55 - number.lifeSeconds * 2.4);
+      number.sprite.scale.set(number.baseScaleX * pop, number.baseScaleY * pop, 1);
       const material = number.sprite.material as THREE.SpriteMaterial;
-      material.opacity = Math.max(0, 1 - number.lifeSeconds / 0.85);
-      if (number.lifeSeconds > 0.85) {
+      material.opacity = Math.max(0, 1 - Math.max(0, number.lifeSeconds - 0.45) / 0.55);
+      if (number.lifeSeconds > 1) {
         scene.remove(number.sprite);
         damageNumbers.splice(index, 1);
       }
@@ -1770,6 +1922,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
   }
 
   return {
+    spawnSkillFx,
     spawnPack,
     spawnBoss,
     spawnAmbush,

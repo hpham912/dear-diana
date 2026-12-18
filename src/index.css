@@ -86,3 +86,18 @@ canvas {
     padding-right: max(1.25rem, env(safe-area-inset-right));
   }
 }
+
+/* Legendary loot shine: slow gold sweep across frame/showcase. */
+@keyframes legendary-shine-sweep {
+  0% { transform: translateX(-130%) skewX(-18deg); }
+  55%, 100% { transform: translateX(240%) skewX(-18deg); }
+}
+.legendary-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.28), transparent);
+  animation: legendary-shine-sweep 2.8s ease-in-out infinite;
+}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ball, box, cone, cylinder, limb, plate, taperedBox } from '../helpers';
+import { ball, box, cone, contactShadow, cylinder, limb, plate, taperedBox } from '../helpers';
 import { emissiveMaterial, material, PALETTE, type PaletteKey } from '../materials';
 import { createGlowSprite, createLightPool } from './environment';
 
@@ -373,6 +373,7 @@ export interface NpcFigureOptions {
 // animates idle sway); facing is +Z.
 export function createNpcFigure(options: NpcFigureOptions): THREE.Group {
   const figure = new THREE.Group();
+  figure.add(contactShadow(0.48, 0.4));
   const body = new THREE.Group();
   body.name = 'npc-body';
   figure.add(body);

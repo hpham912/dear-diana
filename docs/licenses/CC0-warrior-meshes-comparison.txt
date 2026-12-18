@@ -1,0 +1,27 @@
+CC0 warrior mesh comparison — retrieved 2026-12-17 for Dear Diana base-body options.
+Screenshots: ~/workspace/game-screenshots/mesh-*.png (front + run, Dear Diana lighting harness).
+Temp viewer/models removed after capture; nothing integrated into the game.
+
+1. Quaternius RPG Warrior + Monk
+   Pack: LowPoly RPG Characters (RPG Characters - Nov 2020)
+   Source: https://opengameart.org/content/lowpoly-rpg-characters
+   License: CC0 1.0 — verified on OGA page ("License(s): CC0") and in-pack License.txt.
+   Files used: FBX/Warrior.fbx, FBX/Monk.fbx + Textures/*_Texture.png (FBX diffuse is white; texture atlas carries color).
+   Clips include Idle, Walk, Run, Roll, Sword_Attack, Punch, Death.
+
+2. Quaternius Ninja (Ninja_Male_Hair) + Knight (Knight_Male)
+   Pack: Ultimate Animated Character Pack - Nov 2019
+   Source: https://opengameart.org/content/animated-characters-pack
+   License: CC0 1.0 — verified on OGA page ("License(s): CC0"); zip ships no license file.
+   NOTE: Knight_Male from this pack stands in for the separate "LowPoly Animated Knight"
+   pack (https://opengameart.org/content/lowpoly-animated-knight, also CC0 on OGA);
+   its direct zip URL could not be resolved headlessly, so the exact Animated Knight
+   mesh was NOT captured. Knight_Male is a different (helmeted, red-plume) model.
+   FBX quirks: material opacity=0 (must force 1), near-black diffuse colors
+   (lifted in screenshots for visibility — ninja teal/pink tint is the lift, original is black).
+
+3. KayKit Knight / Barbarian / Rogue
+   Pack: KayKit Character Pack: Adventurers 1.0 by Kay Lousberg
+   Source: https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0
+   License: CC0 — verified in repo LICENSE.txt ("Creative Commons Zero, CC0").
+   Files used: Characters/gltf/{Knight,Barbarian,Rogue}.glb (embedded texture, ~76 clips each).

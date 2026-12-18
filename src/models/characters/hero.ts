@@ -1,14 +1,22 @@
 import * as THREE from 'three';
 import type { FinisherAnimStyle } from '../../data/finishers';
 import type { ComboAnimId, EquipmentSlot, HeroAnimationState, HeroSkillId } from '../../game/types';
-import { ball, box, cone, cylinder, groupAt, limb, plate, taperedBox, torus } from '../helpers';
-import { emissiveMaterial, material } from '../materials';
+import { ball, box, cone, contactShadow, cylinder, groupAt, limb, torus } from '../helpers';
+import {
+  emissiveMaterial, smoothMaterial, smoothSheetMaterial,
+  type MaterialFinish, type PaletteKey,
+} from '../materials';
 import type { CapeUpdate } from '../equipment/capes';
+import {
+  LocomotionClips, clipDuration, isArmJoint, sampleClip,
+} from '../../game/animation/clip-player';
 
-// The Warrior — samurai × European hybrid, modular base body with
-// equipment attach points. Matches Hoang's approved concept: tall heroic
-// proportions, long legs, narrow waist, topknot with emerald tie, scarred
-// face + beard. Armor/gear live in equipment/ and snap onto attach points.
+// Renjiro — modular base body with equipment attach points. Base5:
+// smooth-shaded sculpted body matching Hoang's target image (broad
+// bare chest in a wide-V open robe, left shoulder slipped bare, thick
+// arms, wide pleated hakama + geta, red sash, diagonal ponytail with
+// red tie, fringe-shadowed eyes + shaped beard). Armor/gear live in
+// equipment/ and snap onto attach points; unequip reveals this base.
 //
 // Attach-point conventions (equipment models are built in this local space):
 //   rightHand  origin at the grip, blade points +Y (attach is pre-rotated so
@@ -21,8 +29,8 @@ import type { CapeUpdate } from '../equipment/capes';
 //              (shoulders sit at y +0.16, waist at y -0.30 in this space)
 //   back       origin at upper back, cape hangs down -Y
 //
-// Animation is procedural (limb swings in code), which is what makes
-// swapped equipment just work — no skeletal rig to re-bind.
+// Animation: baked KayKit CC0 clips (game/animation/) blended over a
+// procedural pose — equipment still just works, no skeletal re-bind.
 
 export interface HeroRig {
   group: THREE.Group;
@@ -76,117 +84,500 @@ const SKILL_DURATIONS: Record<HeroSkillId, number> = {
   'ember-slam': 1.2,
 };
 
-// Sculpted head: sphere deformed into a human skull — tapered jaw,
-// flattened back, cheek planes, brow shelf. Not a ball on a neck.
-function sculptedHead(): THREE.Mesh {
-  const geometry = new THREE.SphereGeometry(1, 13, 11);
+// ---------------------------------------------------------------------------
+// Base5 sculpt toolkit. Hoang's verdict on base4: "Does not look like
+// human" — flat-shaded faceted primitives read as a mannequin however
+// the proportions are tuned. The target is SMOOTH-shaded soft low-poly,
+// so the hero body is built from continuous sculpted surfaces instead:
+// ring-profile trunks with elliptical cross-sections, tapered tubes
+// along curves (ponytail, lapels, fringe), draped ribbons (sash tails)
+// and deformed spheres (skull, deltoids, beard). All smooth materials,
+// hero only — world/enemies keep the flat look. Joint positions and
+// attach points are unchanged, so animation + the 8 equip slots behave
+// exactly as before.
+// ---------------------------------------------------------------------------
+
+type VertexModifier = (
+  vertex: THREE.Vector3,
+  theta: number,
+  rowT: number,
+) => void;
+
+interface RingProfilePoint {
+  y: number;
+  radiusX: number;
+  radiusZ: number;
+  centerZ?: number;
+  centerX?: number;
+}
+
+// Continuous trunk from stacked elliptical rings (torso, hakama legs,
+// sleeves, sash). Optional pleat modulation folds the surface radially
+// so cloth shading breaks into vertical folds; optional modifier
+// sculpts pecs / beard dip / etc. Indexed + computeVertexNormals =
+// genuinely smooth, no facet lines.
+function ringMesh(
+  profile: RingProfilePoint[],
+  paletteKey: PaletteKey,
+  options: {
+    finish?: MaterialFinish;
+    sheet?: boolean;
+    segments?: number;
+    pleatCount?: number;
+    pleatAmp?: number;
+    pleatPhase?: number;
+    capTop?: boolean;
+    capBottom?: boolean;
+    modifier?: VertexModifier;
+  } = {},
+): THREE.Mesh {
+  const segments = options.segments ?? 28;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  profile.forEach((ring, ringIndex) => {
+    const rowT = profile.length > 1 ? ringIndex / (profile.length - 1) : 0;
+    for (let segmentIndex = 0; segmentIndex <= segments; segmentIndex += 1) {
+      const theta = (segmentIndex / segments) * Math.PI * 2;
+      // theta 0 = front (+Z), +theta toward his left (+X).
+      let pleat = 1;
+      if (options.pleatCount) {
+        pleat +=
+          Math.cos(theta * options.pleatCount + (options.pleatPhase ?? 0)) *
+          (options.pleatAmp ?? 0.04);
+      }
+      const vertex = new THREE.Vector3(
+        Math.sin(theta) * ring.radiusX * pleat + (ring.centerX ?? 0),
+        ring.y,
+        Math.cos(theta) * ring.radiusZ * pleat + (ring.centerZ ?? 0),
+      );
+      options.modifier?.(vertex, theta, rowT);
+      positions.push(vertex.x, vertex.y, vertex.z);
+    }
+  });
+  const ringStride = segments + 1;
+  for (let ringIndex = 0; ringIndex < profile.length - 1; ringIndex += 1) {
+    for (let segmentIndex = 0; segmentIndex < segments; segmentIndex += 1) {
+      const first = ringIndex * ringStride + segmentIndex;
+      const second = first + 1;
+      const third = first + ringStride;
+      const fourth = third + 1;
+      indices.push(first, second, third, second, fourth, third);
+    }
+  }
+  const addCap = (ring: RingProfilePoint, flip: boolean): void => {
+    const centerIndex = positions.length / 3;
+    positions.push(ring.centerX ?? 0, ring.y, ring.centerZ ?? 0);
+    const ringStart = flip ? (profile.length - 1) * ringStride : 0;
+    for (let segmentIndex = 0; segmentIndex < segments; segmentIndex += 1) {
+      if (flip) {
+        indices.push(centerIndex, ringStart + segmentIndex, ringStart + segmentIndex + 1);
+      } else {
+        indices.push(centerIndex, ringStart + segmentIndex + 1, ringStart + segmentIndex);
+      }
+    }
+  };
+  if (options.capBottom) addCap(profile[0], false);
+  if (options.capTop) addCap(profile[profile.length - 1], true);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(
+    geometry,
+    options.sheet
+      ? smoothSheetMaterial(paletteKey, options.finish ?? 'cloth')
+      : smoothMaterial(paletteKey, options.finish ?? 'cloth'),
+  );
+  mesh.castShadow = true;
+  return mesh;
+}
+
+// Tapered tube along a curve with a muscle/hair radius profile:
+// thick at the root, soft bulge, pointed tip. Ponytail strands,
+// fringe, side locks, lapel trim, clavicles, mustache.
+function tubeAlong(
+  points: Array<[number, number, number]>,
+  radiusStart: number,
+  radiusEnd: number,
+  paletteKey: PaletteKey,
+  options: {
+    finish?: MaterialFinish;
+    flatten?: number;
+    bulge?: number;
+    tubularSegments?: number;
+    radialSegments?: number;
+  } = {},
+): THREE.Mesh {
+  const curve = new THREE.CatmullRomCurve3(
+    points.map(([pointX, pointY, pointZ]) => new THREE.Vector3(pointX, pointY, pointZ)),
+  );
+  const tubularSegments = options.tubularSegments ?? 20;
+  const radialSegments = options.radialSegments ?? 12;
+  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let tubeIndex = 0; tubeIndex <= tubularSegments; tubeIndex += 1) {
+    const tubeT = tubeIndex / tubularSegments;
+    const center = curve.getPointAt(tubeT);
+    const taper = radiusStart + (radiusEnd - radiusStart) * Math.pow(tubeT, 0.8);
+    const radius = taper * (1 + Math.sin(tubeT * Math.PI) * (options.bulge ?? 0.12));
+    const normal = frames.normals[tubeIndex];
+    const binormal = frames.binormals[tubeIndex];
+    for (let radialIndex = 0; radialIndex <= radialSegments; radialIndex += 1) {
+      const angle = (radialIndex / radialSegments) * Math.PI * 2;
+      const offset = normal
+        .clone()
+        .multiplyScalar(Math.cos(angle) * radius)
+        .add(binormal.clone().multiplyScalar(Math.sin(angle) * radius * (options.flatten ?? 1)));
+      positions.push(center.x + offset.x, center.y + offset.y, center.z + offset.z);
+    }
+  }
+  const ringStride = radialSegments + 1;
+  for (let tubeIndex = 0; tubeIndex < tubularSegments; tubeIndex += 1) {
+    for (let radialIndex = 0; radialIndex < radialSegments; radialIndex += 1) {
+      const first = tubeIndex * ringStride + radialIndex;
+      indices.push(first, first + 1, first + ringStride, first + 1, first + ringStride + 1, first + ringStride);
+    }
+  }
+  // Pointed tip cap.
+  const tipCenter = curve.getPointAt(1);
+  const tipIndex = positions.length / 3;
+  positions.push(tipCenter.x, tipCenter.y, tipCenter.z);
+  const lastRing = tubularSegments * ringStride;
+  for (let radialIndex = 0; radialIndex < radialSegments; radialIndex += 1) {
+    indices.push(tipIndex, lastRing + radialIndex + 1, lastRing + radialIndex);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(
+    geometry,
+    smoothMaterial(paletteKey, options.finish ?? 'sheen'),
+  );
+  mesh.castShadow = true;
+  return mesh;
+}
+
+// Draped cloth ribbon along a curve (sash tails, lapel bands): width
+// across the curve in the XY plane, gentle z wave so it never reads
+// as a flat card. Double-sided smooth cloth.
+function ribbonAlong(
+  points: Array<[number, number, number]>,
+  widthStart: number,
+  widthEnd: number,
+  paletteKey: PaletteKey,
+  options: { finish?: MaterialFinish; wave?: number } = {},
+): THREE.Mesh {
+  const curve = new THREE.CatmullRomCurve3(
+    points.map(([pointX, pointY, pointZ]) => new THREE.Vector3(pointX, pointY, pointZ)),
+  );
+  const segments = 18;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let segmentIndex = 0; segmentIndex <= segments; segmentIndex += 1) {
+    const segmentT = segmentIndex / segments;
+    const center = curve.getPointAt(segmentT);
+    const tangent = curve.getTangentAt(segmentT);
+    const perpendicular = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
+    const halfWidth = (widthStart + (widthEnd - widthStart) * segmentT) / 2;
+    const waveZ = Math.sin(segmentT * Math.PI * 2.2) * (options.wave ?? 0.008);
+    [-1, 1].forEach((sideSign) => {
+      positions.push(
+        center.x + perpendicular.x * halfWidth * sideSign,
+        center.y + perpendicular.y * halfWidth * sideSign,
+        center.z + waveZ * sideSign,
+      );
+    });
+  }
+  for (let segmentIndex = 0; segmentIndex < segments; segmentIndex += 1) {
+    const first = segmentIndex * 2;
+    indices.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(
+    geometry,
+    smoothSheetMaterial(paletteKey, options.finish ?? 'cloth'),
+  );
+  mesh.castShadow = true;
+  return mesh;
+}
+
+// Deformed sphere: skull, deltoid, hair cap, palm, knot. The modifier
+// receives the unit-sphere vertex and reshapes it before scaling.
+function deformedSphere(
+  radiusX: number,
+  radiusY: number,
+  radiusZ: number,
+  paletteKey: PaletteKey,
+  position: [number, number, number],
+  options: {
+    finish?: MaterialFinish;
+    modifier?: (vertex: THREE.Vector3) => void;
+  } = {},
+): THREE.Mesh {
+  const geometry = new THREE.SphereGeometry(1, 26, 20);
   const positions = geometry.getAttribute('position');
   for (let vertexIndex = 0; vertexIndex < positions.count; vertexIndex += 1) {
-    let vertexX = positions.getX(vertexIndex);
-    let vertexY = positions.getY(vertexIndex);
-    let vertexZ = positions.getZ(vertexIndex);
-    // Jaw taper: lower half narrows toward the chin.
-    if (vertexY < -0.15) {
-      const taper = 1 - (-vertexY - 0.15) * 0.42;
-      vertexX *= taper;
-      vertexZ *= 0.92 + taper * 0.08;
-    }
-    // Flatten the back of the skull, keep the face plane forward.
-    if (vertexZ < -0.4) {
-      vertexZ *= 0.88;
-    }
-    // Slight brow shelf + cheek hollow.
-    if (vertexY > 0.18 && vertexY < 0.45 && vertexZ > 0.55) {
-      vertexZ *= 1.05;
-    }
-    if (vertexY > -0.35 && vertexY < -0.05 && Math.abs(vertexX) > 0.55) {
-      vertexX *= 0.94;
-    }
-    positions.setXYZ(vertexIndex, vertexX * 0.098, vertexY * 0.144, vertexZ * 0.11);
+    const vertex = new THREE.Vector3(
+      positions.getX(vertexIndex),
+      positions.getY(vertexIndex),
+      positions.getZ(vertexIndex),
+    );
+    options.modifier?.(vertex);
+    positions.setXYZ(vertexIndex, vertex.x * radiusX, vertex.y * radiusY, vertex.z * radiusZ);
   }
   geometry.computeVertexNormals();
-  const head = new THREE.Mesh(geometry, material('skinPale'));
-  head.castShadow = true;
-  return head;
+  const mesh = new THREE.Mesh(
+    geometry,
+    smoothMaterial(paletteKey, options.finish ?? 'skin'),
+  );
+  mesh.position.set(position[0], position[1], position[2]);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+// Sculpted head: sphere deformed into a human skull — tapered jaw,
+// flattened back, cheek planes, brow shelf. Smooth-shaded (base5).
+function sculptedHead(): THREE.Mesh {
+  return deformedSphere(0.112, 0.14, 0.118, 'skinPale', [0, 0, 0], {
+    modifier: (vertex) => {
+      if (vertex.y < -0.12) {
+        const taper = 1 - (-vertex.y - 0.12) * 0.34;
+        vertex.x *= taper;
+        vertex.z *= 0.9 + taper * 0.1;
+      }
+      if (vertex.z < -0.35) vertex.z *= 0.9;
+      if (vertex.y > 0.15 && vertex.y < 0.48 && vertex.z > 0.5) vertex.z *= 1.04;
+      if (vertex.y > -0.4 && vertex.y < -0.02 && Math.abs(vertex.x) > 0.55) vertex.x *= 0.93;
+      // Chin comes slightly forward so the beard has a jaw to sit on.
+      if (vertex.y < -0.72 && vertex.z > 0) vertex.z *= 1.12;
+    },
+  });
+}
+
+// Broad human trunk (base5): ONE continuous skin surface, shoulder-
+// to-shoulder chest (half-width 0.205 vs shoulder joints at ±0.278),
+// pec lobes + sternum groove sculpted into the front, waist tapering
+// into the sash. The robe shell wraps this; it never covers the chest
+// with a competing cylinder again.
+const TORSO_PROFILE: RingProfilePoint[] = [
+  { y: 0.08, radiusX: 0.126, radiusZ: 0.082 },
+  { y: 0.18, radiusX: 0.138, radiusZ: 0.088 },
+  { y: 0.28, radiusX: 0.152, radiusZ: 0.096 },
+  { y: 0.38, radiusX: 0.174, radiusZ: 0.104 },
+  { y: 0.48, radiusX: 0.197, radiusZ: 0.112 },
+  { y: 0.56, radiusX: 0.206, radiusZ: 0.115 },
+  { y: 0.625, radiusX: 0.19, radiusZ: 0.106 },
+  { y: 0.67, radiusX: 0.148, radiusZ: 0.09 },
+  { y: 0.7, radiusX: 0.1, radiusZ: 0.072 },
+  { y: 0.72, radiusX: 0.062, radiusZ: 0.056 },
+];
+
+function sculptedTorso(): THREE.Mesh {
+  return ringMesh(TORSO_PROFILE, 'skinShadow', {
+    finish: 'skin',
+    segments: 36,
+    capBottom: true,
+    capTop: true,
+    modifier: (vertex) => {
+      // Pec mass: two soft lobes high on the front + sternum groove.
+      if (vertex.z > 0.02 && vertex.y > 0.4 && vertex.y < 0.68) {
+        const pecBand = Math.sin(((vertex.y - 0.4) / 0.28) * Math.PI);
+        const pecLobe = Math.exp(-Math.pow((Math.abs(vertex.x) - 0.095) / 0.075, 2));
+        vertex.z += pecLobe * pecBand * 0.03;
+        vertex.z -= Math.exp(-Math.pow(vertex.x / 0.02, 2)) * pecBand * 0.005;
+        // Under-pec shadow line where the chest meets the ribs.
+        vertex.z -= Math.exp(-Math.pow((vertex.y - 0.432) / 0.022, 2)) * pecLobe * 0.017;
+      }
+      // Abdomen eases in; navel-height front stays soft, not a slab.
+      if (vertex.z > 0 && vertex.y < 0.34) vertex.z *= 0.94;
+      // Flatten the back so the robe/cape drape over a human back.
+      if (vertex.z < 0) vertex.z *= 0.88;
+    },
+  });
+}
+
+// Robe shell: cloth wrapping back + sides of the trunk, open at the
+// front in a WIDE V (opening half-angle grows from the sash point to
+// ~58° at the chest, so most of both pecs show — target). The top
+// edge dips on his left (+X) where the robe has slipped off the
+// shoulder to the upper arm; his right shoulder stays covered.
+function robeShell(): THREE.Mesh {
+  const rows = 18;
+  const columns = 44;
+  const bottomY = 0.05;
+  const radiusAtY = (targetY: number): { radiusX: number; radiusZ: number } => {
+    for (let pointIndex = 0; pointIndex < TORSO_PROFILE.length - 1; pointIndex += 1) {
+      const lower = TORSO_PROFILE[pointIndex];
+      const upper = TORSO_PROFILE[pointIndex + 1];
+      if (targetY >= lower.y && targetY <= upper.y) {
+        const blend = (targetY - lower.y) / (upper.y - lower.y);
+        return {
+          radiusX: lower.radiusX + (upper.radiusX - lower.radiusX) * blend + 0.016,
+          radiusZ: lower.radiusZ + (upper.radiusZ - lower.radiusZ) * blend + 0.014,
+        };
+      }
+    }
+    const last = TORSO_PROFILE[TORSO_PROFILE.length - 1];
+    return { radiusX: last.radiusX + 0.016, radiusZ: last.radiusZ + 0.014 };
+  };
+  // V opening half-angle by height: closed at the sash, wide at chest.
+  const openingAtY = (targetY: number): number => {
+    const stops: Array<[number, number]> = [
+      [0.05, 0.06], [0.2, 0.14], [0.34, 0.46], [0.47, 0.82], [0.58, 0.98], [0.7, 1.04],
+    ];
+    for (let stopIndex = 0; stopIndex < stops.length - 1; stopIndex += 1) {
+      const [lowerY, lowerAngle] = stops[stopIndex];
+      const [upperY, upperAngle] = stops[stopIndex + 1];
+      if (targetY >= lowerY && targetY <= upperY) {
+        const blend = (targetY - lowerY) / (upperY - lowerY);
+        return lowerAngle + (upperAngle - lowerAngle) * blend;
+      }
+    }
+    return 1.04;
+  };
+  // Top edge height by angle: left shoulder slipped low, right covered.
+  const topAtTheta = (theta: number): number => {
+    const leftDip = Math.exp(-Math.pow((theta - Math.PI / 2) / 0.62, 2)) * 0.27;
+    const backDip = Math.exp(-Math.pow((theta - Math.PI) / 0.8, 2)) * 0.05;
+    return 0.648 - leftDip - backDip;
+  };
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let rowIndex = 0; rowIndex <= rows; rowIndex += 1) {
+    const rowT = rowIndex / rows;
+    for (let columnIndex = 0; columnIndex <= columns; columnIndex += 1) {
+      const columnT = columnIndex / columns;
+      // Two passes: theta depends on opening(y), y depends on top(theta).
+      let theta = columnT * Math.PI * 2;
+      let vertexY = bottomY;
+      for (let pass = 0; pass < 2; pass += 1) {
+        vertexY = bottomY + (topAtTheta(theta) - bottomY) * rowT;
+        const opening = openingAtY(vertexY);
+        theta = opening + columnT * (Math.PI * 2 - opening * 2);
+      }
+      const { radiusX, radiusZ } = radiusAtY(vertexY);
+      const fold = 1 + Math.cos(theta * 9 + 0.6) * 0.012 * rowT;
+      positions.push(
+        Math.sin(theta) * radiusX * fold,
+        vertexY,
+        Math.cos(theta) * radiusZ * fold - 0.004,
+      );
+    }
+  }
+  const ringStride = columns + 1;
+  for (let rowIndex = 0; rowIndex < rows; rowIndex += 1) {
+    for (let columnIndex = 0; columnIndex < columns; columnIndex += 1) {
+      const first = rowIndex * ringStride + columnIndex;
+      indices.push(first, first + 1, first + ringStride, first + 1, first + ringStride + 1, first + ringStride);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, smoothSheetMaterial('heroCloth', 'cloth'));
+  mesh.castShadow = true;
+  return mesh;
 }
 
 export function createHero(): HeroRig {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
+  group.add(contactShadow(0.55, 0.45)); // grounded, never floating
 
-  // --- Legs: long, tapered trousers, steel greaves, wrapped boots ---
+  // --- Base legs: wide baggy hakama to the ankles + geta sandals.
+  // NO greave/boot armor here — that is the boots slot, equipped
+  // separately over this base (modular standard). ---
   function buildLeg(sideSign: number): { hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group } {
-    const shin = groupAt([0, -0.5, 0]);
-    shin.add(limb(0.066, 0.044, 0.48, 'clothDark', [0, -0.22, 0], 'cloth', 0.3)); // calf bulge
-    // Greave: shaped steel plate down the front of the shin + side wings.
-    const greave = plate(
+    // Wide flowing hakama (base5): pleated elliptical skirt-legs,
+    // half-width ~0.19 each so the pair reads as one flowing garment
+    // with a center fold, hems at the ankles, geta clear below.
+    // Elliptical (deep fold shading front-to-back stays slim) so
+    // boots/pants equipment still layers over it.
+    const shin = groupAt([0, -0.55, 0]);
+    const shinCloth = ringMesh(
       [
-        [-0.048, 0.2],
-        [0.048, 0.2],
-        [0.04, -0.16],
-        [0.022, -0.24],
-        [-0.022, -0.24],
-        [-0.04, -0.16],
+        { y: 0.1, radiusX: 0.172, radiusZ: 0.108 },
+        { y: -0.08, radiusX: 0.172, radiusZ: 0.108 },
+        { y: -0.26, radiusX: 0.178, radiusZ: 0.112 },
+        { y: -0.4, radiusX: 0.176, radiusZ: 0.11 },
+        { y: -0.455, radiusX: 0.184, radiusZ: 0.112 },
       ],
-      0.025,
-      'steel',
-      [0, -0.22, 0.068],
-      'metal',
+      'heroCloth',
+      {
+        sheet: true, segments: 30, pleatCount: 6, pleatAmp: 0.075, pleatPhase: sideSign * 0.4,
+        modifier: (vertex, theta, rowT) => {
+          // Flatten the inner face so the two legs read as separate
+          // hakama legs with a dark center gap, not one skirt cone.
+          const innerX = -vertex.x * sideSign;
+          if (innerX > 0.09) vertex.x = -sideSign * (0.09 + (innerX - 0.09) * 0.32);
+          // Uneven draped hem, not a straight cut.
+          if (rowT > 0.75) vertex.y += Math.cos(theta * 3 + sideSign) * 0.014 * (rowT - 0.75) * 4;
+        },
+      },
     );
-    shin.add(greave);
-    shin.add(box(0.02, 0.3, 0.1, 'steelBlack', [0.068, -0.22, 0.01], 'metal'));
-    shin.add(box(0.02, 0.3, 0.1, 'steelBlack', [-0.068, -0.22, 0.01], 'metal'));
-    // Wrap straps above the boot.
-    shin.add(box(0.125, 0.035, 0.14, 'leatherDark', [0, -0.4, 0], 'cloth'));
-    shin.add(box(0.12, 0.03, 0.135, 'leatherBrown', [0, -0.45, 0], 'cloth'));
-    // Detail pass 2 greave: center ridge, rivets, ankle lame rows.
-    shin.add(box(0.014, 0.36, 0.014, 'iron', [0, -0.22, 0.088], 'metal'));
-    [-0.08, -0.2, -0.32].forEach((rivetY) => {
-      shin.add(ball(0.009, 0.009, 0.009, 'ironDark', [0.038, rivetY, 0.082], 'metal', 5, 4));
-      shin.add(ball(0.009, 0.009, 0.009, 'ironDark', [-0.038, rivetY, 0.082], 'metal', 5, 4));
-    });
-    [-0.42, -0.465].forEach((lameY) => {
-      shin.add(box(0.115, 0.022, 0.02, 'steelDark', [0, lameY, 0.068], 'metal'));
-    });
-    // Boot on an ankle pivot so gait can flex toe-off / heel-strike.
-    const ankle = groupAt([0, -0.47, 0]);
+    shin.add(shinCloth);
+    // Dark hem lining so the open hakama bottom never shows hollow.
+    const hemLining = ball(0.168, 0.03, 0.1, 'clothBlack', [0, -0.44, 0], 'cloth', 20, 8, true);
+    shin.add(hemLining);
+    // Geta sandal on an ankle pivot: skin foot, wood sole, two teeth.
+    const ankle = groupAt([0, -0.5, 0]);
     shin.add(ankle);
-    const bootToe = plate(
-      [
-        [-0.13, 0],
-        [0.1, 0],
-        [0.17, 0.035],
-        [0.05, 0.09],
-        [-0.08, 0.11],
-        [-0.13, 0.07],
-      ],
-      0.105,
-      'leatherDark',
-      [0, -0.545, 0.02],
-      'cloth',
-    );
-    bootToe.rotation.y = Math.PI / 2;
-    bootToe.position.y = -0.075;
-    ankle.add(bootToe);
-    ankle.add(taperedBox(0.11, 0.12, 0.135, 0.145, 0.1, 'leatherDark', [0, -0.03, -0.01], 'cloth'));
-
-    const hip = groupAt([0.115 * sideSign, 1.04, 0]);
-    hip.add(limb(0.088, 0.062, 0.54, 'clothGreenDark', [0, -0.25, 0], 'cloth', 0.22)); // thigh
-    // Thigh wrap + knee cop.
-    hip.add(cylinder(0.082, 0.078, 0.04, 9, 'leatherDark', [0, -0.38, 0], 'cloth'));
-    hip.add(ball(0.075, 0.07, 0.06, 'steelDark', [0, -0.5, 0.055], 'metal'));
-    // Knee cop wings + center spike ridge.
-    [-1, 1].forEach((wingSign) => {
-      const kneeWing = plate([[0, 0.05], [0.07, 0.02], [0.085, -0.045], [0.01, -0.06]], 0.016, 'steel',
-        [0.045 * wingSign, -0.5, 0.075], 'metal');
-      kneeWing.scale.x = wingSign;
-      hip.add(kneeWing);
+    const foot = deformedSphere(0.042, 0.03, 0.1, 'skinShadow', [0, -0.042, 0.038], {
+      modifier: (vertex) => {
+        if (vertex.y < -0.4) vertex.y = -0.4 - (vertex.y + 0.4) * 0.25; // flat sole
+        if (vertex.z > 0.5) vertex.x *= 0.82; // toe taper
+      },
     });
-    hip.add(ball(0.02, 0.02, 0.02, 'ironDark', [0, -0.5, 0.115], 'metal', 6, 5));
+    ankle.add(foot);
+    ankle.add(box(0.135, 0.026, 0.31, 'wood', [0, -0.082, 0.042], 'matte')); // sole
+    ankle.add(box(0.105, 0.038, 0.032, 'woodDark', [0, -0.11, 0.105], 'matte')); // front tooth
+    ankle.add(box(0.105, 0.038, 0.032, 'woodDark', [0, -0.11, -0.062], 'matte')); // back tooth
+    [-1, 1].forEach((strapSide) => {
+      const strap = box(0.022, 0.016, 0.14, 'leatherDark', [0.034 * strapSide, -0.03, 0.075], 'cloth');
+      strap.rotation.y = 0.5 * strapSide;
+      ankle.add(strap);
+    });
+
+    const hip = groupAt([0.14 * sideSign, 1.13, 0]);
+    const thighCloth = ringMesh(
+      [
+        { y: 0.09, radiusX: 0.162, radiusZ: 0.104 },
+        { y: -0.12, radiusX: 0.178, radiusZ: 0.11 },
+        { y: -0.34, radiusX: 0.176, radiusZ: 0.11 },
+        { y: -0.52, radiusX: 0.193, radiusZ: 0.117 },
+        { y: -0.66, radiusX: 0.188, radiusZ: 0.114 },
+      ],
+      'heroCloth',
+      {
+        sheet: true, segments: 30, pleatCount: 6, pleatAmp: 0.075, pleatPhase: sideSign * 0.4,
+        modifier: (vertex) => {
+          const innerX = -vertex.x * sideSign;
+          if (innerX > 0.09) vertex.x = -sideSign * (0.09 + (innerX - 0.09) * 0.32);
+        },
+      },
+    );
+    hip.add(thighCloth);
+    // Front pleat fold lines down each hakama leg (target folds).
+    [-0.075, 0.0, 0.075].forEach((foldX) => {
+      hip.add(ribbonAlong(
+        [[foldX, -0.02, 0.112], [foldX * 1.08, -0.3, 0.12], [foldX * 1.12, -0.56, 0.118]],
+        0.016, 0.016, 'heroClothDark', { wave: 0.002 },
+      ));
+      shin.add(ribbonAlong(
+        [[foldX * 1.12, -0.02, 0.118], [foldX * 1.15, -0.24, 0.122], [foldX * 1.12, -0.42, 0.116]],
+        0.016, 0.016, 'heroClothDark', { wave: 0.002 },
+      ));
+    });
     hip.add(shin);
     // Heroic stance: feet planted apart.
-    hip.rotation.z = -0.07 * sideSign;
+    hip.rotation.z = -0.045 * sideSign;
     body.add(hip);
     return { hip, knee: shin, ankle };
   }
@@ -194,64 +585,133 @@ export function createHero(): HeroRig {
   const legLeft = buildLeg(1);
 
   // --- Torso (waist pivot so attacks can twist) ---
-  const torso = groupAt([0, 1.06, 0]);
+  const torso = groupAt([0, 1.15, 0]);
   body.add(torso);
-  const pelvis = cylinder(0.165, 0.155, 0.22, 11, 'clothDark', [0, 0.03, 0], 'cloth');
-  pelvis.scale.set(1, 1, 0.72);
-  torso.add(pelvis);
-  const waist = cylinder(0.145, 0.16, 0.2, 11, 'clothGreenDark', [0, 0.17, 0], 'cloth');
-  waist.scale.set(1, 1, 0.7);
-  torso.add(waist); // narrow waist
-  // Under-tunic chest (mostly covered by armor, shows at neck/arms).
-  const chestUnder = cylinder(0.22, 0.155, 0.44, 12, 'clothGreenDark', [0, 0.42, 0], 'cloth');
-  chestUnder.scale.set(1, 1, 0.62);
-  torso.add(chestUnder);
-  // Trapezius slope from neck to shoulders.
-  const trapezius = cylinder(0.085, 0.21, 0.16, 11, 'clothGreenDark', [0, 0.6, -0.01], 'cloth');
-  trapezius.scale.set(1.25, 1, 0.62);
+  // Hakama waist flare: cloth from under the sash over the hip
+  // joints into the wide legs — one flowing garment, no pelvis tube.
+  const hakamaTop = ringMesh(
+    [
+      { y: -0.06, radiusX: 0.196, radiusZ: 0.122 },
+      { y: 0.04, radiusX: 0.19, radiusZ: 0.118 },
+      { y: 0.12, radiusX: 0.174, radiusZ: 0.108 },
+      { y: 0.18, radiusX: 0.158, radiusZ: 0.1 },
+    ],
+    'heroCloth',
+    { sheet: true, segments: 32, pleatCount: 9, pleatAmp: 0.04 },
+  );
+  torso.add(hakamaTop);
+  // BASE torso (before armor): broad bare chest inside a wide-V open
+  // robe (target). One sculpted skin trunk + robe shell wrapping the
+  // back/sides + draped diagonal lapels. Chest armor equips over this.
+  torso.add(sculptedTorso());
+  torso.add(robeShell());
+  // Trapezius: smooth skin slope from neck out to both shoulders so
+  // head, neck, chest and deltoids read as one connected body.
+  const trapezius = deformedSphere(0.17, 0.042, 0.088, 'skinShadow', [0, 0.622, -0.038], {
+    modifier: (vertex) => {
+      if (vertex.y < 0) vertex.y *= 0.5;
+      if (vertex.z > 0.05) vertex.y *= 0.35; // no collar band across the throat
+      vertex.y -= Math.abs(vertex.x) * 0.26; // slope down to shoulders
+    },
+  });
   torso.add(trapezius);
-  // Crossed collar V at the neck, cream trim — samurai under-layer.
-  const collarLeft = box(0.05, 0.2, 0.02, 'clothFaded', [-0.055, 0.6, 0.125], 'cloth');
-  collarLeft.rotation.z = 0.5;
-  const collarRight = box(0.05, 0.2, 0.02, 'clothDark', [0.055, 0.6, 0.128], 'cloth');
-  collarRight.rotation.z = -0.5;
-  torso.add(collarLeft, collarRight);
-  // Detail pass: layered cloth — diagonal chest strap with rivets,
-  // obi wrap lines, hanging sash strips, katana scabbard at left hip.
-  const chestStrap = box(0.07, 0.62, 0.018, 'leatherDark', [0.02, 0.34, 0.155], 'cloth');
-  chestStrap.rotation.z = 0.55;
-  torso.add(chestStrap);
-  for (let rivetIndex = 0; rivetIndex < 4; rivetIndex += 1) {
-    torso.add(
-      ball(0.011, 0.011, 0.011, 'ironDark',
-        [-0.1 + rivetIndex * 0.075, 0.52 - rivetIndex * 0.13, 0.168], 'metal', 5, 4),
-    );
-  }
-  [0.06, 0.13].forEach((wrapY) => {
-    const obiWrap = torus(0.165, 0.016, 'leatherDark', [0, wrapY, 0], 'cloth');
-    obiWrap.rotation.x = Math.PI / 2;
-    obiWrap.scale.set(1, 0.72, 1);
-    torso.add(obiWrap);
+  // Collarbones: slim ridges tying sternum top to the shoulders.
+  [-1, 1].forEach((sideSign) => {
+    torso.add(tubeAlong(
+      [
+        [0.02 * sideSign, 0.626, 0.07],
+        [0.1 * sideSign, 0.614, 0.074],
+        [0.18 * sideSign, 0.592, 0.05],
+      ],
+      0.008, 0.007, 'skinShadow', { finish: 'skin', bulge: 0.03 },
+    ));
   });
-  [-0.06, 0.02].forEach((stripX, stripIndex) => {
-    const sashStrip = box(0.045, 0.3, 0.012, 'clothFaded', [stripX, -0.08, 0.15], 'cloth');
-    sashStrip.rotation.z = (stripIndex === 0 ? 0.1 : -0.06);
-    torso.add(sashStrip);
-    torso.add(cone(0.02, 0.07, 4, 'leatherDark', [stripX, -0.26, 0.15], 'cloth'));
+  // Lapels: draped diagonal cloth bands along the V edges — right
+  // band from his covered shoulder down to the sash point, left band
+  // crossing BELOW the bare left pec from the slipped sleeve. These
+  // diagonals are what make the chest read broad and open.
+  const lapelRight = ribbonAlong(
+    [[-0.185, 0.64, 0.038], [-0.198, 0.555, 0.062], [-0.162, 0.42, 0.096], [-0.088, 0.285, 0.108], [-0.016, 0.178, 0.098]],
+    0.078, 0.058, 'heroClothDark', { wave: 0.006 },
+  );
+  torso.add(lapelRight);
+  const lapelLeft = ribbonAlong(
+    [[0.238, 0.438, 0.045], [0.198, 0.372, 0.092], [0.128, 0.285, 0.11], [0.058, 0.215, 0.106], [0.014, 0.17, 0.096]],
+    0.09, 0.06, 'heroClothDark', { wave: 0.006 },
+  );
+  torso.add(lapelLeft);
+  // Lapel inner trim: a soft rolled edge catching light along the V.
+  torso.add(tubeAlong(
+    [[-0.152, 0.636, 0.058], [-0.164, 0.55, 0.086], [-0.13, 0.415, 0.11], [-0.058, 0.28, 0.114], [0.0, 0.182, 0.102]],
+    0.013, 0.01, 'heroCloth', { finish: 'cloth', bulge: 0.04 },
+  ));
+  torso.add(tubeAlong(
+    [[0.212, 0.452, 0.062], [0.172, 0.388, 0.104], [0.104, 0.3, 0.118], [0.038, 0.228, 0.112], [0.004, 0.175, 0.1]],
+    0.013, 0.01, 'heroCloth', { finish: 'cloth', bulge: 0.04 },
+  ));
+  // Robe collar: rolled cloth arc wrapping the BACK and sides of
+  // the neck base, open at the throat — frames the visible neck
+  // instead of the robe swallowing it.
+  torso.add(tubeAlong(
+    [
+      [-0.158, 0.638, 0.042],
+      [-0.148, 0.652, -0.028],
+      [-0.082, 0.666, -0.078],
+      [0, 0.67, -0.09],
+      [0.082, 0.66, -0.078],
+      [0.148, 0.63, -0.028],
+      [0.17, 0.592, 0.032],
+    ],
+    0.026, 0.02, 'heroClothDark', { finish: 'cloth', bulge: 0.05 },
+  ));
+  // Red sash (base identity, always worn): smooth double wrap + knot
+  // + long draped tails down the front of the hakama (target).
+  const sashBand = ringMesh(
+    [
+      { y: 0.075, radiusX: 0.172, radiusZ: 0.124 },
+      { y: 0.12, radiusX: 0.178, radiusZ: 0.128 },
+      { y: 0.165, radiusX: 0.172, radiusZ: 0.124 },
+    ],
+    'obiRed',
+    { segments: 32, pleatCount: 11, pleatAmp: 0.016 },
+  );
+  torso.add(sashBand);
+  const sashWrapTop = ringMesh(
+    [
+      { y: 0.158, radiusX: 0.166, radiusZ: 0.12 },
+      { y: 0.188, radiusX: 0.162, radiusZ: 0.117 },
+      { y: 0.208, radiusX: 0.154, radiusZ: 0.11 },
+    ],
+    'obiRedDark',
+    { segments: 32, pleatCount: 11, pleatAmp: 0.014, pleatPhase: 0.5 },
+  );
+  torso.add(sashWrapTop);
+  const sashKnot = deformedSphere(0.056, 0.034, 0.03, 'obiRed', [-0.092, 0.128, 0.12], {
+    finish: 'cloth',
   });
-  // Scabbard (saya) angled at the left hip, cord wrap + metal tip.
-  const scabbard = groupAt([-0.24, 0.02, 0.02]);
-  const scabbardBody = cylinder(0.028, 0.022, 0.78, 7, 'leatherDark', [0, -0.3, 0], 'matte');
+  sashKnot.rotation.z = 0.35;
+  torso.add(sashKnot);
+  torso.add(ribbonAlong(
+    [[-0.108, 0.13, 0.128], [-0.128, -0.12, 0.14], [-0.118, -0.38, 0.132], [-0.124, -0.56, 0.124]],
+    0.072, 0.056, 'obiRed', { wave: 0.012 },
+  ));
+  torso.add(ribbonAlong(
+    [[-0.032, 0.125, 0.138], [-0.014, -0.16, 0.15], [-0.026, -0.42, 0.142], [-0.016, -0.62, 0.132]],
+    0.06, 0.048, 'obiRedDark', { wave: 0.012 },
+  ));
+  torso.add(ribbonAlong(
+    [[0.158, 0.115, 0.082], [0.205, -0.14, 0.062], [0.225, -0.4, 0.038], [0.232, -0.58, 0.02]],
+    0.058, 0.044, 'obiRed', { wave: 0.01 },
+  ));
+  // Scabbard (saya) at his left hip (+X: he faces +Z), tip trailing
+  // back and out — mouth forward at the belt like a worn katana.
+  const scabbard = groupAt([0.265, 0.02, -0.01]);
+  const scabbardBody = cylinder(0.028, 0.022, 0.78, 14, 'leatherDark', [0, -0.3, 0], 'matte', true);
   scabbard.add(scabbardBody);
-  scabbard.add(cylinder(0.036, 0.036, 0.05, 8, 'ironDark', [0, 0.1, 0], 'metal'));
-  scabbard.add(cone(0.024, 0.09, 6, 'steelDark', [0, -0.72, 0], 'metal'));
-  [0.02, -0.14, -0.3].forEach((wrapY) => {
-    const cordWrap = torus(0.032, 0.008, 'leatherDark', [0, wrapY, 0], 'cloth');
-    cordWrap.rotation.x = Math.PI / 2;
-    scabbard.add(cordWrap);
-  });
-  scabbard.rotation.z = 0.5;
-  scabbard.rotation.x = -0.18;
+  scabbard.add(cylinder(0.036, 0.036, 0.05, 14, 'ironDark', [0, 0.1, 0], 'metal', true));
+  scabbard.add(cone(0.024, 0.09, 10, 'steelDark', [0, -0.72, 0], 'metal'));
+  scabbard.rotation.z = 0.52;
+  scabbard.rotation.x = 0.25;
   torso.add(scabbard);
 
   const chestAttach = groupAt([0, 0.34, 0]);
@@ -259,259 +719,326 @@ export function createHero(): HeroRig {
   const backAttach = groupAt([0, 0.54, -0.15]);
   torso.add(backAttach);
 
-  // --- Head: scarred face, beard, topknot with emerald tie ---
-  const headGroup = groupAt([0, 0.62, 0]);
+  // --- Head: clean readable shapes only (Hoang: easy on the eyes,
+  // not micro-detail). Warm skin, black hair/beard, one beard mass,
+  // swept hair cap with a clear hairline, simple topknot. ---
+  const headGroup = groupAt([0, 0.688, 0]);
+  headGroup.scale.setScalar(1.07); // head reads at target proportion
   torso.add(headGroup);
-  headGroup.add(limb(0.052, 0.068, 0.16, 'skinShadow', [0, 0.03, 0], 'matte', 0.05)); // neck
-  const headCenterY = 0.18;
-  const skull = sculptedHead();
-  skull.position.set(0, headCenterY + 0.015, 0);
-  headGroup.add(skull);
-  headGroup.add(ball(0.072, 0.075, 0.08, 'skinPale', [0, headCenterY - 0.1, 0.018], 'matte', 8, 6)); // chin/jaw mass
-  // Brow ridge + deep-set eyes (dark slits under the brow).
-  [-1, 1].forEach((sideSign) => {
-    const eye = box(0.02, 0.006, 0.006, 'hairBlack', [0.038 * sideSign, headCenterY + 0.026, 0.104]);
-    headGroup.add(eye);
-    headGroup.add(box(0.025, 0.055, 0.04, 'skinShadow', [0.104 * sideSign, headCenterY - 0.01, 0])); // ear
-  });
-  // Nose wedge.
-  const nose = taperedBox(0.028, 0.04, 0.03, 0.045, 0.075, 'skinShadow', [0, headCenterY - 0.025, 0.112]);
-  nose.rotation.x = 0.18;
-  headGroup.add(nose);
-  // Diagonal scar across the left cheek (pale raised line).
-  const scar = box(0.007, 0.07, 0.006, 'skinShadow', [0.06, headCenterY - 0.04, 0.094]);
-  scar.rotation.z = 0.55;
-  scar.rotation.y = 0.35;
-  headGroup.add(scar);
-  // Beard: front plate following the jaw + sideburn panels + mustache.
-  const beardFront = plate(
+  // Neck: VISIBLE column from trapezius/collar (torso y ~0.63) up
+  // to the jaw/beard (torso y ~0.75) — head raised so ~0.12 of neck
+  // shows. Bottom ring stays buried in the chest so head turns
+  // never open a gap; throat slightly forward, narrower than jaw.
+  const neck = ringMesh(
     [
-      [-0.075, 0.05],
-      [0.075, 0.05],
-      [0.06, -0.06],
-      [0.025, -0.115],
-      [-0.025, -0.115],
-      [-0.06, -0.06],
+      { y: -0.15, radiusX: 0.078, radiusZ: 0.068, centerZ: -0.006 },
+      { y: -0.08, radiusX: 0.066, radiusZ: 0.06, centerZ: 0.0 },
+      { y: -0.02, radiusX: 0.058, radiusZ: 0.055, centerZ: 0.006 },
+      { y: 0.04, radiusX: 0.056, radiusZ: 0.054, centerZ: 0.008 },
+      { y: 0.1, radiusX: 0.062, radiusZ: 0.058, centerZ: 0.004 },
     ],
-    0.03,
+    'skinPale',
+    { finish: 'skin', segments: 24 },
+  );
+  headGroup.add(neck);
+  const headCenterY = 0.19;
+  const skull = sculptedHead();
+  skull.position.set(0, headCenterY, 0);
+  headGroup.add(skull);
+  // Face (target): warm lit skin, shadow falls on the EYES only from
+  // the fringe above — nose, mouth and beard stay readable.
+  [-1, 1].forEach((sideSign) => {
+    const eye = box(0.034, 0.009, 0.012, 'hairBlack', [0.042 * sideSign, headCenterY + 0.018, 0.11]);
+    eye.rotation.z = -0.07 * sideSign;
+    headGroup.add(eye);
+    // Brow ridge shadow under the fringe.
+    const brow = tubeAlong(
+      [
+        [0.016 * sideSign, headCenterY + 0.042, 0.112],
+        [0.045 * sideSign, headCenterY + 0.048, 0.11],
+        [0.072 * sideSign, headCenterY + 0.04, 0.098],
+      ],
+      0.009, 0.007, 'skinShadow', { finish: 'skin', bulge: 0.03 },
+    );
+    headGroup.add(brow);
+    const ear = deformedSphere(0.016, 0.032, 0.024, 'skinShadow',
+      [0.104 * sideSign, headCenterY - 0.012, -0.01]);
+    headGroup.add(ear);
+  });
+  // Nose: smooth bridge-to-tip wedge protruding enough to read from
+  // front three-quarter and in profile.
+  const nose = deformedSphere(0.021, 0.042, 0.032, 'skinPale', [0, headCenterY - 0.032, 0.108], {
+    modifier: (vertex) => {
+      if (vertex.y > 0.3) vertex.z *= 0.55; // bridge narrows into brow
+      if (vertex.y < -0.55) vertex.x *= 1.35; // nostril base widens
+    },
+  });
+  nose.rotation.x = 0.16;
+  headGroup.add(nose);
+  // Mouth: one clear dark line below the mustache.
+  const mouth = box(0.038, 0.009, 0.014, 'leatherDark', [0, headCenterY - 0.082, 0.114], 'matte');
+  headGroup.add(mouth);
+  // Beard: smooth shaped mass hugging the jaw (target) — ring profile
+  // around the jaw whose top edge dips below the mouth at the front
+  // and rises to the sideburns at the sides. No flat plate.
+  const beard = ringMesh(
+    [
+      // Ascending profile (ringMesh winding): descending inverted
+      // the normals and the beard was backface-culled invisible.
+      { y: headCenterY - 0.175, radiusX: 0.026, radiusZ: 0.04, centerZ: 0.02 },
+      { y: headCenterY - 0.158, radiusX: 0.068, radiusZ: 0.078, centerZ: 0.018 },
+      { y: headCenterY - 0.13, radiusX: 0.103, radiusZ: 0.108, centerZ: 0.014 },
+      { y: headCenterY - 0.09, radiusX: 0.117, radiusZ: 0.119, centerZ: 0.006 },
+      { y: headCenterY - 0.042, radiusX: 0.12, radiusZ: 0.122, centerZ: -0.004 },
+    ],
     'hairBlack',
-    [0, headCenterY - 0.125, 0.088],
-    'cloth',
+    {
+      finish: 'sheen',
+      segments: 28,
+      capBottom: true,
+      modifier: (vertex, theta) => {
+        // Front-center dip: top edge drops under the mouth, sides
+        // stay high at the sideburns.
+        const frontness = Math.max(0, Math.cos(theta));
+        const topness = Math.max(0, (vertex.y - (headCenterY - 0.1)) / 0.055);
+        vertex.y -= frontness * frontness * topness * 0.052;
+      },
+    },
   );
-  beardFront.rotation.x = 0.12;
-  headGroup.add(beardFront);
+  headGroup.add(beard);
+  // Mustache: two angled tapered halves, mouth line stays open.
   [-1, 1].forEach((sideSign) => {
-    const sideburn = box(0.03, 0.16, 0.1, 'hairBlack', [0.088 * sideSign, headCenterY - 0.06, 0.025], 'cloth');
-    sideburn.rotation.z = 0.1 * sideSign;
-    headGroup.add(sideburn);
+    headGroup.add(tubeAlong(
+      [
+        [0.004 * sideSign, headCenterY - 0.066, 0.12],
+        [0.028 * sideSign, headCenterY - 0.07, 0.116],
+        [0.052 * sideSign, headCenterY - 0.082, 0.104],
+      ],
+      0.011, 0.006, 'hairBlack', { flatten: 0.7, bulge: 0.05 },
+    ));
   });
-  headGroup.add(box(0.07, 0.02, 0.025, 'hairBlack', [0, headCenterY - 0.082, 0.098], 'cloth')); // mustache
-  // Detail pass: angled brow bars, cheekbones, scar stitches, beard
-  // strands, mustache wings, loose hair strands — geometry, no textures.
-  [-1, 1].forEach((sideSign) => {
-    const browBar = box(0.045, 0.011, 0.014, 'hairBlack', [0.04 * sideSign, headCenterY + 0.048, 0.106], 'cloth');
-    browBar.rotation.z = -0.28 * sideSign; // stern V
-    headGroup.add(browBar);
-        const mustacheWing = box(0.035, 0.012, 0.018, 'hairBlack', [0.045 * sideSign, headCenterY - 0.088, 0.096], 'cloth');
-    mustacheWing.rotation.z = 0.45 * sideSign;
-    headGroup.add(mustacheWing);
-    const hairStrand = box(0.012, 0.13, 0.01, 'hairBlack', [0.085 * sideSign, headCenterY + 0.01, 0.075], 'cloth');
-    hairStrand.rotation.z = 0.12 * sideSign;
-    headGroup.add(hairStrand);
-  });
-  // Scar stitch ticks across the cheek scar.
-  for (let stitchIndex = 0; stitchIndex < 3; stitchIndex += 1) {
-    const stitch = box(
-      0.02, 0.005, 0.006, 'skinPale',
-      [0.048 + stitchIndex * 0.013, headCenterY - 0.018 - stitchIndex * 0.022, 0.1],
-      'matte',
-    );
-    stitch.rotation.z = -0.55;
-    stitch.rotation.y = 0.35;
-    headGroup.add(stitch);
-  }
-  // Gray streaks in the beard (mock: weathered, not jet black).
-  [-0.03, 0.015, 0.045].forEach((streakX) => {
-    const streak = box(0.012, 0.09, 0.008, 'steelLight', [streakX, headCenterY - 0.17, 0.098], 'cloth');
-    streak.rotation.z = 0.08;
-    headGroup.add(streak);
-  });
-  // Beard strands hanging from the jaw plate.
-  for (let strandIndex = 0; strandIndex < 5; strandIndex += 1) {
-    const strand = cone(
-      0.014, 0.09 + (strandIndex % 2) * 0.03, 4, 'hairBlack',
-      [-0.04 + strandIndex * 0.02, headCenterY - 0.245, 0.075],
-      'cloth',
-    );
-    strand.rotation.x = Math.PI;
-    headGroup.add(strand);
-  }
-
-  // Detail pass 2 — sculpted face: cheek planes, eye sockets with dark
-  // eyes, nose bridge/tip, mouth line, full beard volume, ear detail.
-  // The mock face is weathered and stern; flat pale was the known gap.
-  [-1, 1].forEach((sideSign) => {
-    // Cheekbone plane + hollow below it.
-    headGroup.add(ball(0.03, 0.02, 0.012, 'skinShadow', [0.068 * sideSign, headCenterY - 0.03, 0.058], 'matte', 7, 5));
-    // cheek hollow implied by sculpted skull taper
-    // Eye socket (dark inset), eyeball, upper lid line, glint.
-    headGroup.add(ball(0.024, 0.015, 0.01, 'skinDeep', [0.04 * sideSign, headCenterY + 0.024, 0.102], 'matte', 7, 5));
-    headGroup.add(ball(0.016, 0.006, 0.005, 'hairBlack', [0.04 * sideSign, headCenterY + 0.02, 0.109], 'matte', 6, 5));
-    headGroup.add(ball(0.003, 0.003, 0.002, 'silver', [0.046 * sideSign, headCenterY + 0.025, 0.115], 'polished', 4, 3));
-    const lidLine = box(0.034, 0.006, 0.008, 'skinDeep', [0.04 * sideSign, headCenterY + 0.038, 0.108], 'matte');
-    lidLine.rotation.z = -0.18 * sideSign;
-    headGroup.add(lidLine);
-    // Nasolabial fold from nose wing to mouth corner.
-    const foldLine = box(0.007, 0.05, 0.007, 'skinDeep', [0.032 * sideSign, headCenterY - 0.062, 0.104], 'matte');
-    foldLine.rotation.z = 0.35 * sideSign;
-    headGroup.add(foldLine);
-    // Ear: outer shell + dark inner hollow + lobe.
-    headGroup.add(ball(0.016, 0.034, 0.026, 'skinShadow', [0.106 * sideSign, headCenterY - 0.005, 0.005], 'matte', 6, 5));
-    headGroup.add(ball(0.008, 0.018, 0.014, 'skinDeep', [0.114 * sideSign, headCenterY - 0.002, 0.008], 'matte', 5, 4));
-    // Temple hair sweeping back from the hairline.
-    const templeHair = box(0.02, 0.1, 0.07, 'hairBlack', [0.092 * sideSign, headCenterY + 0.055, 0.045], 'cloth');
-    templeHair.rotation.z = 0.22 * sideSign;
-    templeHair.rotation.x = -0.25;
-    headGroup.add(templeHair);
-  });
-  // Nose: bridge ridge, tip ball, nostril wings.
-  const noseBridge = taperedBox(0.015, 0.022, 0.024, 0.034, 0.075, 'skinPale', [0, headCenterY - 0.008, 0.108], 'matte');
-  noseBridge.rotation.x = 0.22;
-  headGroup.add(noseBridge);
-  headGroup.add(ball(0.016, 0.014, 0.016, 'skinShadow', [0, headCenterY - 0.048, 0.118], 'matte', 6, 5));
-  [-1, 1].forEach((sideSign) => {
-    headGroup.add(ball(0.012, 0.01, 0.012, 'skinDeep', [0.018 * sideSign, headCenterY - 0.06, 0.118], 'matte', 5, 4));
-  });
-  // Mouth line + lower lip, mostly framed by mustache/beard.
-  headGroup.add(box(0.046, 0.007, 0.008, 'skinDeep', [0, headCenterY - 0.082, 0.11], 'matte'));
-  headGroup.add(ball(0.02, 0.008, 0.01, 'skinShadow', [0, headCenterY - 0.092, 0.108], 'matte', 6, 4));
-  // Full beard volume: layered front plates proud of the jaw, side jaw
-  // panels, chin point, strand clumps with grey weathering.
-  const beardVolume = plate(
-    [[-0.082, 0.045], [0.082, 0.045], [0.072, -0.05], [0.038, -0.13], [0, -0.155], [-0.038, -0.13], [-0.072, -0.05]],
-    0.04, 'hairBlack', [0, headCenterY - 0.135, 0.115], 'cloth',
-  );
-  beardVolume.rotation.x = 0.1;
-  headGroup.add(beardVolume);
-  [-1, 1].forEach((sideSign) => {
-    const jawPanel = taperedBox(0.035, 0.05, 0.11, 0.09, 0.17, 'hairBlack', [0.082 * sideSign, headCenterY - 0.1, 0.045], 'cloth');
-    jawPanel.rotation.z = 0.12 * sideSign;
-    headGroup.add(jawPanel);
-    const mustacheVolume = taperedBox(0.06, 0.04, 0.035, 0.03, 0.032, 'hairBlack', [0.04 * sideSign, headCenterY - 0.068, 0.122], 'cloth');
-    mustacheVolume.rotation.z = 0.38 * sideSign;
-    headGroup.add(mustacheVolume);
-  });
-  for (let clumpIndex = 0; clumpIndex < 9; clumpIndex += 1) {
-    const clumpX = -0.056 + clumpIndex * 0.014;
-    const clumpLength = 0.19 + (clumpIndex % 3) * 0.05 - Math.abs(clumpIndex - 4) * 0.01;
-    const clump = cone(0.015, clumpLength, 4, clumpIndex % 2 === 1 ? 'hairGrey' : 'hairBlack',
-      [clumpX, headCenterY - 0.27 - clumpLength * 0.2, 0.16 - Math.abs(clumpIndex - 4) * 0.006], 'cloth');
-    clump.rotation.x = Math.PI - 0.12;
-    clump.rotation.z = (clumpIndex - 4) * 0.06;
-    headGroup.add(clump);
-  }
-  // Swept hair ridges over the cap + loose strands at the hairline.
-  for (let ridgeIndex = 0; ridgeIndex < 5; ridgeIndex += 1) {
-    const ridge = box(0.011, 0.007, 0.14, ridgeIndex % 2 ? 'hairBlack' : 'clothDark',
-      [-0.06 + ridgeIndex * 0.03, headCenterY + 0.158 - Math.abs(ridgeIndex - 2) * 0.012, -0.05], 'cloth');
-    ridge.rotation.x = -0.32;
-    headGroup.add(ridge);
-  }
-  [-0.075, -0.062, 0.064, 0.078].forEach((strandX, strandIndex) => {
-    const looseStrand = cone(0.006, 0.07 + (strandIndex % 2) * 0.03, 4, 'hairBlack',
-      [strandX, headCenterY + 0.075, 0.098], 'cloth');
-    looseStrand.rotation.x = Math.PI - 0.25;
-    looseStrand.rotation.z = (strandIndex - 1.5) * 0.14;
-    headGroup.add(looseStrand);
-  });
-  // Adam's apple + neck tendons.
-  headGroup.add(ball(0.02, 0.024, 0.018, 'skinShadow', [0, headCenterY - 0.185, 0.055], 'matte', 6, 5));
-  // Hair: swept-back cap, loose front strands, topknot.
-  const hairCap = ball(0.108, 0.126, 0.116, 'hairBlack', [0, headCenterY + 0.045, -0.026], 'cloth', 9, 7);
+  // Hair cap: smooth swept-back mass over the crown, hairline carried
+  // by the fringe — no boxy band, no slab at the back.
+  const hairCap = deformedSphere(0.12, 0.128, 0.126, 'hairBlack',
+    [0, headCenterY + 0.052, -0.03], {
+      finish: 'sheen',
+      modifier: (vertex) => {
+        // Front lower edge tucks in so the forehead/fringe show.
+        if (vertex.z > 0.25 && vertex.y < 0.1) {
+          vertex.z *= 0.82;
+          vertex.y += 0.12;
+        }
+        // Back hair falls longer toward the nape.
+        if (vertex.z < -0.4 && vertex.y < 0) vertex.y *= 1.35;
+      },
+    });
+  hairCap.rotation.x = -0.14;
   headGroup.add(hairCap);
-  headGroup.add(taperedBox(0.19, 0.16, 0.1, 0.08, 0.22, 'hairBlack', [0, headCenterY - 0.02, -0.085], 'cloth')); // back hair
-  const topknot = groupAt([0, headCenterY + 0.155, -0.045]);
-  const knotStem = cylinder(0.032, 0.042, 0.1, 6, 'hairBlack', [0, 0.03, -0.01], 'cloth');
-  knotStem.rotation.x = 0.5;
-  topknot.add(knotStem);
-  topknot.add(ball(0.055, 0.048, 0.065, 'hairBlack', [0, 0.09, -0.05], 'cloth'));
-  // Hair spikes fanning from the knot, like the concept.
-  [-0.7, -0.35, 0, 0.35, 0.7].forEach((spikeAngle) => {
-    const hairSpike = cone(0.018, 0.13, 4, 'hairBlack', [Math.sin(spikeAngle) * 0.05, 0.13, -0.06], 'cloth');
-    hairSpike.rotation.z = -spikeAngle;
-    hairSpike.rotation.x = -0.45;
-    topknot.add(hairSpike);
+  // Fringe: thick tapered strands sweeping across the forehead, tips
+  // at eye level — the shadow over his eyes in the target. Tubes, not
+  // cards, so they shade like hair mass from every angle.
+  const fringeStrands: Array<[number, number, number, number]> = [
+    // [rootX, tipY offset, sweepX, radius]
+    [-0.08, 0.02, 0.042, 0.027],
+    [-0.05, -0.002, 0.06, 0.033],
+    [-0.018, -0.012, 0.072, 0.035],
+    [0.016, -0.008, 0.074, 0.033],
+    [0.048, 0.008, 0.064, 0.028],
+    [0.078, 0.03, 0.05, 0.022],
+  ];
+  fringeStrands.forEach(([rootX, tipYOffset, sweepX, strandRadius], strandIndex) => {
+    headGroup.add(tubeAlong(
+      [
+        [rootX, headCenterY + 0.148, 0.062],
+        [rootX + sweepX * 0.45, headCenterY + 0.105, 0.102],
+        [rootX + sweepX, headCenterY + tipYOffset, 0.112],
+      ],
+      strandRadius, 0.004,
+      strandIndex % 2 === 0 ? 'hairBlack' : 'heroClothDark',
+      { flatten: 0.62, bulge: 0.18 },
+    ));
   });
-  // Emerald tie + hanging ribbons.
-  const tie = torus(0.042, 0.014, 'cordRed', [0, 0.045, -0.028], 'cloth');
-  tie.rotation.x = Math.PI / 2 - 0.5;
-  topknot.add(tie);
+  // Side locks: tapered strands framing the face to the jaw.
   [-1, 1].forEach((sideSign) => {
-    const ribbon = box(0.028, 0.11, 0.008, 'clothFaded', [0.04 * sideSign, -0.01, -0.055], 'cloth');
-    ribbon.rotation.z = 0.35 * sideSign;
-    topknot.add(ribbon);
+    headGroup.add(tubeAlong(
+      [
+        [0.102 * sideSign, headCenterY + 0.085, 0.028],
+        [0.114 * sideSign, headCenterY - 0.04, 0.042],
+        [0.108 * sideSign, headCenterY - 0.135, 0.055],
+      ],
+      0.029, 0.004, 'hairBlack', { flatten: 0.72, bulge: 0.15 },
+    ));
+    headGroup.add(tubeAlong(
+      [
+        [0.108 * sideSign, headCenterY + 0.06, -0.02],
+        [0.12 * sideSign, headCenterY - 0.06, -0.008],
+        [0.116 * sideSign, headCenterY - 0.115, 0.004],
+      ],
+      0.021, 0.003, 'heroClothDark', { flatten: 0.72, bulge: 0.15 },
+    ));
   });
-  // Topknot strand clumps fanning back like the mock head detail.
-  for (let knotIndex = 0; knotIndex < 6; knotIndex += 1) {
-    const knotStrand = cone(0.011, 0.16, 4, knotIndex % 2 ? 'hairGrey' : 'hairBlack',
-      [(knotIndex - 2.5) * 0.016, 0.15, -0.085], 'cloth');
-    knotStrand.rotation.x = -1.05;
-    knotStrand.rotation.z = (knotIndex - 2.5) * 0.16;
-    topknot.add(knotStrand);
+  // High ponytail (target, base5): a THICK DIAGONAL mass flowing
+  // back and over his left side — merged tapered tubes arcing out of
+  // the red tie, bundle narrower than the shoulders, tips separating
+  // at waist height. NOT the base4 vertical curtain: flow stays in
+  // +X/-Z diagonal and sway groups keep their lag animation.
+  const topknot = groupAt([0.02, headCenterY + 0.15, -0.052]);
+  const knotMass = deformedSphere(0.056, 0.072, 0.06, 'hairBlack', [0, 0.028, -0.012], {
+    finish: 'sheen',
+    modifier: (vertex) => {
+      vertex.x += Math.max(0, vertex.y) * 0.35; // mass leans into the flow
+    },
+  });
+  topknot.add(knotMass);
+  const tie = torus(0.046, 0.016, 'obiRed', [0.012, 0.052, -0.026], 'cloth', Math.PI * 2, true);
+  tie.rotation.set(Math.PI / 2 - 0.55, 0, -0.35);
+  topknot.add(tie);
+  const ponytailStrandGroups: THREE.Group[] = [];
+  for (let layerIndex = 0; layerIndex < 3; layerIndex += 1) {
+    const strandGroup = groupAt([0.01, 0.05, -0.025]);
+    ponytailStrandGroups.push(strandGroup);
+    topknot.add(strandGroup);
   }
+  // Core mass first: one thick merged body of hair; strands ride on
+  // it and only separate toward the tips (target), never dreadlocks.
+  const ponytailCore = tubeAlong(
+    [
+      [0, 0.01, -0.03],
+      [0.12, 0.09, -0.1],
+      [0.26, 0.06, -0.15],
+      [0.36, -0.12, -0.165],
+      [0.4, -0.42, -0.15],
+      [0.39, -0.74, -0.12],
+      [0.36, -0.92, -0.1],
+    ],
+    0.098, 0.006, 'hairBlack',
+    { finish: 'cloth', flatten: 0.8, bulge: 0.1, tubularSegments: 28, radialSegments: 16 },
+  );
+  ponytailStrandGroups[0].add(ponytailCore);
+  // [rootOffsetX, rootOffsetZ, reachX, dropY, radius, layer]
+  const ponytailStrands: Array<[number, number, number, number, number, number]> = [
+    [-0.014, -0.045, 0.33, 0.96, 0.064, 0],
+    [0.024, -0.04, 0.41, 0.85, 0.06, 0],
+    [0.008, -0.01, 0.37, 0.9, 0.066, 1],
+    [-0.02, -0.006, 0.3, 0.92, 0.056, 1],
+    [0.034, -0.014, 0.43, 0.77, 0.052, 1],
+    [0.014, 0.012, 0.35, 0.83, 0.054, 2],
+    [-0.005, 0.015, 0.28, 0.87, 0.047, 2],
+    [0.044, 0.0, 0.45, 0.67, 0.04, 2],
+  ];
+  ponytailStrands.forEach(([rootX, rootZ, reachX, dropY, strandRadius, layerIndex], strandIndex) => {
+    const strand = tubeAlong(
+      [
+        [rootX, 0, rootZ],
+        [rootX + reachX * 0.22, 0.07, rootZ - 0.07],
+        [rootX + reachX * 0.58, 0.03, rootZ - 0.125],
+        [rootX + reachX * 0.88, -dropY * 0.34, rootZ - 0.145],
+        [rootX + reachX, -dropY * 0.68, rootZ - 0.125],
+        [rootX + reachX * 0.96, -dropY, rootZ - 0.095],
+      ],
+      strandRadius, 0.004,
+      strandIndex % 2 === 1 ? 'heroClothDark' : 'hairBlack',
+      { finish: 'cloth', flatten: 0.74, bulge: 0.16, tubularSegments: 26 },
+    );
+    ponytailStrandGroups[layerIndex].add(strand);
+  });
   headGroup.add(topknot);
 
   const headAttach = groupAt([0, headCenterY, 0]);
   headGroup.add(headAttach);
 
-  // --- Arms: cloth sleeves, steel bracers, wrapped hands ---
+  // --- Base arms: BOTH arms visible (target). Right arm in a wide
+  // 3/4 robe sleeve, left shoulder bare with the robe slipped to the
+  // upper arm, skin forearms/hands. Bracers = gloves slot. ---
   function buildArm(sideSign: number): { shoulder: THREE.Group; elbow: THREE.Group; hand: THREE.Group } {
     const hand = groupAt([0, -0.36, 0]);
     const elbow = groupAt([0, -0.37, 0]);
-    elbow.add(limb(0.056, 0.041, 0.38, 'clothDark', [0, -0.17, 0], 'cloth', 0.28)); // forearm
-    // Bracer: steel shell on the outer forearm + leather straps.
-    const bracer = plate(
-      [
-        [-0.055, 0.15],
-        [0.055, 0.15],
-        [0.045, -0.13],
-        [0.02, -0.17],
-        [-0.02, -0.17],
-        [-0.045, -0.13],
-      ],
-      0.028,
-      'steelDark',
-      [0, -0.17, 0.062],
-      'metal',
-    );
-    elbow.add(bracer);
-    elbow.add(box(0.125, 0.035, 0.14, 'leatherDark', [0, -0.05, 0], 'cloth'));
-    elbow.add(box(0.11, 0.035, 0.125, 'leatherDark', [0, -0.29, 0], 'cloth'));
-    // Hand: palm + curled fingers around the grip.
-    elbow.add(ball(0.038, 0.058, 0.044, 'skinPale', [0, -0.39, 0.005], 'matte', 7, 6)); // palm
-    [-0.027, -0.009, 0.009, 0.027].forEach((fingerX) => {
-      const finger = limb(0.0095, 0.0075, 0.085, 'skinShadow', [fingerX, -0.435, 0.038], 'matte', 0.05);
+    // Forearm: thick smooth taper — elbow, forearm bulge just below
+    // it, narrow wrist. Human proportions, not a stick (base5).
+    elbow.add(limb(0.058, 0.037, 0.4, 'skinPale', [0, -0.175, 0], 'skin', 0.3, true));
+    // Hand: smooth palm + thicker fingers curled around the grip.
+    const palm = deformedSphere(0.047, 0.072, 0.052, 'skinPale', [0, -0.398, 0.006], {
+      modifier: (vertex) => {
+        if (vertex.y < -0.4) vertex.x *= 0.85;
+      },
+    });
+    elbow.add(palm);
+    [-0.029, -0.01, 0.01, 0.029].forEach((fingerX) => {
+      const finger = limb(0.011, 0.0085, 0.09, 'skinPale', [fingerX, -0.442, 0.04], 'skin', 0.05, true);
       finger.rotation.x = 1.15; // curled around the grip
       elbow.add(finger);
     });
-    const thumb = limb(0.013, 0.01, 0.07, 'skinPale', [0.04 * sideSign, -0.41, 0.035], 'matte', 0.05);
+    const thumb = limb(0.0145, 0.011, 0.074, 'skinPale', [0.042 * sideSign, -0.415, 0.037], 'skin', 0.05, true);
     thumb.rotation.set(0.9, 0, -0.5 * sideSign);
     elbow.add(thumb);
-    // Detail pass 2 gauntlet: knuckle plates, finger lames, wrist rows.
-    [-0.027, -0.009, 0.009, 0.027].forEach((fingerX) => {
-      elbow.add(box(0.016, 0.02, 0.014, 'steel', [fingerX, -0.425, 0.062], 'metal'));
-      elbow.add(box(0.014, 0.016, 0.012, 'steelDark', [fingerX, -0.455, 0.055], 'metal'));
-    });
-    elbow.add(ball(0.045, 0.03, 0.05, 'steelDark', [0, -0.405, 0.028], 'metal', 7, 5));
-    [-0.345, -0.37].forEach((wristY) => {
-      elbow.add(box(0.1, 0.02, 0.115, 'steel', [0, wristY, 0.005], 'metal'));
-    });
     elbow.add(hand);
 
-    const shoulder = groupAt([0.27 * sideSign, 0.5, 0]);
-    shoulder.add(limb(0.076, 0.055, 0.4, 'clothGreenDark', [0, -0.18, 0], 'cloth', 0.24)); // upper arm
-    shoulder.add(ball(0.078, 0.076, 0.084, 'clothGreenDark', [0.01 * sideSign, -0.02, 0], 'cloth'));
-    shoulder.add(cylinder(0.068, 0.064, 0.04, 9, 'leatherDark', [0, -0.3, 0], 'cloth')); // sleeve strap
+    const shoulder = groupAt([0.278 * sideSign, 0.515, 0]); // human shoulder line, clear of armor
+    // Upper arm: deltoid mass flowing into a thick tapered arm —
+    // one continuous muscle read, no ball joint (base5).
+    shoulder.add(limb(0.082, 0.054, 0.42, 'skinPale', [0, -0.185, 0], 'skin', 0.26, true));
+    const deltoid = deformedSphere(0.08, 0.14, 0.084, 'skinPale',
+      [-0.016 * sideSign, -0.088, 0], {
+        modifier: (vertex) => {
+          // Teardrop: full at the shoulder cap, tapering into the arm.
+          if (vertex.y < 0) {
+            vertex.x *= 1 + vertex.y * 0.32;
+            vertex.z *= 1 + vertex.y * 0.26;
+          }
+          if (vertex.y > 0.4) vertex.y *= 0.68; // flattened cap under robe/armor
+        },
+      });
+    deltoid.rotation.z = 0.16 * sideSign;
+    shoulder.add(deltoid);
+    if (sideSign < 0) {
+      // Right arm: wide 3/4 robe sleeve flaring to a broad hem at
+      // the elbow, forearm emerging bare (target).
+      const sleeve = ringMesh(
+        [
+          { y: 0.055, radiusX: 0.112, radiusZ: 0.096, centerX: -0.02 },
+          { y: -0.1, radiusX: 0.112, radiusZ: 0.096, centerX: -0.018 },
+          { y: -0.22, radiusX: 0.13, radiusZ: 0.108, centerX: -0.026 },
+          { y: -0.33, radiusX: 0.152, radiusZ: 0.124, centerX: -0.036 },
+          { y: -0.372, radiusX: 0.159, radiusZ: 0.129, centerX: -0.04 },
+        ],
+        'heroCloth',
+        {
+          sheet: true, segments: 28, pleatCount: 8, pleatAmp: 0.06,
+          modifier: (vertex, theta, rowT) => {
+            if (rowT > 0.7) vertex.y += Math.cos(theta * 2 + 0.8) * 0.016 * (rowT - 0.7) * 3.3;
+          },
+        },
+      );
+      shoulder.add(sleeve);
+      const sleeveHem = torus(0.152, 0.013, 'heroClothDark', [-0.04, -0.37, 0], 'cloth', Math.PI * 2, true);
+      sleeveHem.rotation.x = Math.PI / 2;
+      sleeveHem.scale.set(1, 0.83, 1);
+      shoulder.add(sleeveHem);
+    } else {
+      // Left arm: robe slipped off the bare shoulder, bunched cloth
+      // around the upper arm with fold rings (target).
+      const slipped = ringMesh(
+        [
+          { y: -0.17, radiusX: 0.102, radiusZ: 0.09, centerX: 0.016 },
+          { y: -0.24, radiusX: 0.118, radiusZ: 0.102, centerX: 0.022 },
+          { y: -0.31, radiusX: 0.134, radiusZ: 0.112, centerX: 0.028 },
+          { y: -0.348, radiusX: 0.14, radiusZ: 0.116, centerX: 0.032 },
+        ],
+        'heroCloth',
+        { sheet: true, segments: 28, pleatCount: 8, pleatAmp: 0.035 },
+      );
+      slipped.rotation.z = 0.07;
+      shoulder.add(slipped);
+      const bunchFold = torus(0.106, 0.014, 'heroClothDark',
+        [0.02, -0.215, 0], 'cloth', Math.PI * 2, true);
+      bunchFold.rotation.x = Math.PI / 2;
+      bunchFold.scale.set(1, 0.87, 1);
+      shoulder.add(bunchFold);
+      const slippedHem = torus(0.134, 0.013, 'heroClothDark', [0.032, -0.345, 0], 'cloth', Math.PI * 2, true);
+      slippedHem.rotation.x = Math.PI / 2;
+      slippedHem.scale.set(1, 0.84, 1);
+      shoulder.add(slippedHem);
+    }
     shoulder.add(elbow);
     torso.add(shoulder);
     return { shoulder, elbow, hand };
@@ -521,14 +1048,29 @@ export function createHero(): HeroRig {
 
   // Pre-rotate hand attach points per the conventions above.
   armRight.hand.rotation.x = Math.PI / 2;
+  // Spin around the blade axis so the cutting edge (+X local) faces
+  // UP in guard, not across the body — edge-up chudan grip.
+  armRight.hand.rotation.y = Math.PI / 2;
   armLeft.hand.rotation.y = Math.PI / 2;
 
+  // Limb slots (legs/boots/gloves) have no single attach point:
+  // their models declare userData.attachParts per joint (pieces.ts)
+  // and equip() distributes them. Dummy groups keep the record full.
   const attachPoints: Record<EquipmentSlot, THREE.Group> = {
     rightHand: armRight.hand,
     leftHand: armLeft.hand,
     head: headAttach,
     chest: chestAttach,
+    legs: groupAt([0, 0, 0]),
+    boots: groupAt([0, 0, 0]),
+    gloves: groupAt([0, 0, 0]),
     back: backAttach,
+  };
+  const heroJoints: Record<string, THREE.Group> = {
+    hipRight: legRight.hip, hipLeft: legLeft.hip,
+    kneeRight: legRight.knee, kneeLeft: legLeft.knee,
+    ankleRight: legRight.ankle, ankleLeft: legLeft.ankle,
+    elbowRight: armRight.elbow, elbowLeft: armLeft.elbow,
   };
   const equipped: Partial<Record<EquipmentSlot, THREE.Object3D>> = {};
 
@@ -580,15 +1122,94 @@ export function createHero(): HeroRig {
   let previousGroupRotationY = 0;
   let hasPreviousTransform = false;
 
-  // Skill effect rings (whirlwind arc / ember shockwave), hidden at rest.
-  const whirlwindRing = new THREE.Mesh(
-    new THREE.TorusGeometry(1.15, 0.018, 5, 28),
-    emissiveMaterial('emerald', 0.9),
-  );
-  whirlwindRing.rotation.x = Math.PI / 2;
-  whirlwindRing.position.y = 1.05;
+  // Whirlwind vortex: translucent wind ribbons + orbiting speed
+  // streaks, leaves and dust — no flat ring (Hoang: green circle
+  // was not satisfying). Animated deterministically from spin
+  // progress in poseSkill.
+  const whirlwindRing = new THREE.Group();
+  const windRibbonMaterial = new THREE.MeshBasicMaterial({
+    color: 0xa8dcc4, transparent: true, opacity: 0.16,
+    side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  for (let ribbonIndex = 0; ribbonIndex < 3; ribbonIndex += 1) {
+    const ribbon = new THREE.Mesh(
+      new THREE.TorusGeometry(1.05 + ribbonIndex * 0.28, 0.011 - ribbonIndex * 0.002, 5, 56, Math.PI * 1.35),
+      windRibbonMaterial,
+    );
+    ribbon.rotation.x = Math.PI / 2 + (ribbonIndex - 1) * 0.22;
+    ribbon.position.y = 0.45 + ribbonIndex * 0.5;
+    ribbon.userData.orbitPhase = ribbonIndex * 2.1;
+    ribbon.userData.orbitSpeed = 1.6 - ribbonIndex * 0.25;
+    whirlwindRing.add(ribbon);
+  }
+  const streakMaterial = new THREE.MeshBasicMaterial({
+    color: 0xc4e8d4, transparent: true, opacity: 0.34,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const leafMaterials = [0x4d7c3a, 0x6d9c46, 0x8a6b35].map((colorHex) =>
+    new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.95 }));
+  const dustMaterial = new THREE.MeshBasicMaterial({
+    color: 0xcbb98f, transparent: true, opacity: 0.22, depthWrite: false,
+  });
+  const windOrbiters: THREE.Mesh[] = [];
+  for (let index = 0; index < 26; index += 1) {
+    const streak = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.006, 0.018), streakMaterial);
+    streak.userData = {
+      angle: (index / 26) * Math.PI * 2,
+      radius: 0.85 + (index % 5) * 0.24,
+      height: 0.25 + (index % 7) * 0.24,
+      speed: 2.6 + (index % 4) * 0.35,
+      bob: index * 1.7,
+    };
+    windOrbiters.push(streak);
+    whirlwindRing.add(streak);
+  }
+  for (let index = 0; index < 18; index += 1) {
+    const leaf = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.09, 0.055), leafMaterials[index % leafMaterials.length],
+    );
+    leaf.userData = {
+      angle: (index / 18) * Math.PI * 2 + 0.4,
+      radius: 0.7 + (index % 4) * 0.3,
+      height: 0.2 + (index % 6) * 0.3,
+      speed: 2.1 + (index % 3) * 0.4,
+      bob: index * 2.3,
+      leaf: true,
+    };
+    windOrbiters.push(leaf);
+    whirlwindRing.add(leaf);
+  }
+  for (let index = 0; index < 24; index += 1) {
+    const dust = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), dustMaterial);
+    dust.userData = {
+      angle: (index / 24) * Math.PI * 2 + 0.2,
+      radius: 0.55 + (index % 6) * 0.22,
+      height: 0.12 + (index % 5) * 0.22,
+      speed: 3 + (index % 4) * 0.4,
+      bob: index * 1.3,
+    };
+    windOrbiters.push(dust);
+    whirlwindRing.add(dust);
+  }
   whirlwindRing.visible = false;
   group.add(whirlwindRing);
+  // Whirlwind A (Hoang's pick): sword leaves the hand and orbits the
+  // hero inside the vortex, then returns to the grip.
+  const orbitSword = new THREE.Group();
+  orbitSword.visible = false;
+  group.add(orbitSword);
+  let orbitSwordBuilt = false;
+  function setOrbitSword(active: boolean): void {
+    const heldSword = equipped.rightHand;
+    if (active && !orbitSwordBuilt && heldSword) {
+      orbitSword.clear();
+      orbitSword.add(heldSword.clone(true));
+      orbitSwordBuilt = true;
+    }
+    orbitSword.visible = active && orbitSwordBuilt;
+    if (heldSword) heldSword.visible = !orbitSword.visible;
+    if (!active) orbitSwordBuilt = false;
+  }
   const slamRing = new THREE.Mesh(
     new THREE.TorusGeometry(1, 0.028, 5, 28),
     emissiveMaterial('emberOrange', 1.6),
@@ -629,11 +1250,27 @@ export function createHero(): HeroRig {
     const attachPoint = attachPoints[slot];
     const previous = equipped[slot];
     if (previous) {
-      attachPoint.remove(previous);
+      const previousParts = previous.userData.attachParts as
+        | Record<string, THREE.Object3D> | undefined;
+      if (previousParts) {
+        Object.entries(previousParts).forEach(([jointName, part]) => {
+          heroJoints[jointName]?.remove(part);
+        });
+      } else {
+        attachPoint.remove(previous);
+      }
       delete equipped[slot];
     }
     if (model) {
-      attachPoint.add(model);
+      const parts = model.userData.attachParts as
+        | Record<string, THREE.Object3D> | undefined;
+      if (parts) {
+        Object.entries(parts).forEach(([jointName, part]) => {
+          heroJoints[jointName]?.add(part);
+        });
+      } else {
+        attachPoint.add(model);
+      }
       equipped[slot] = model;
     }
   }
@@ -890,11 +1527,11 @@ export function createHero(): HeroRig {
       [1, IDLE_RIGHT_SHOULDER.z],
     ]);
     armRight.elbow.rotation.x = track(progress, [
-      [0, -0.22],
+      [0, -0.6],
       [0.38, -0.95],
       [0.58, -0.05],
       [0.74, -0.02],
-      [1, -0.22],
+      [1, -0.6],
     ]);
     torso.rotation.y = track(progress, [
       [0, 0.06],
@@ -981,7 +1618,7 @@ export function createHero(): HeroRig {
     armRight.elbow.rotation.x = track(progress, [
       [0, -0.9],
       [0.42, -0.02],
-      [1, -0.22],
+      [1, -0.6],
     ]);
     torso.rotation.y = track(progress, [
       [0, 0.38],
@@ -1129,52 +1766,132 @@ export function createHero(): HeroRig {
       return;
     }
     if (skillId === 'whirlwind') {
-      // Crouch windup, two full spins with blade extended, settle.
+      // Style A (Hoang): confident stance, left hand on hip, right
+      // arm swings the sword outward and releases it — the blade
+      // flies/orbits around him inside a silhouette vortex (style C)
+      // of wind ribbons, leaves and debris, then returns to hand.
       const spin = track(progress, [
         [0, 0],
-        [0.18, -0.5],
+        [0.18, -0.45],
         [0.82, Math.PI * 4],
         [1, Math.PI * 4],
       ]);
       body.rotation.y = spin % (Math.PI * 2);
       const crouch = track(progress, [
         [0, 0],
-        [0.18, 1],
-        [0.45, 0.35],
-        [0.82, 0.6],
+        [0.18, 0.7],
+        [0.45, 0.2],
+        [0.82, 0.35],
         [1, 0],
       ]);
-      body.position.y = -crouch * 0.16;
+      body.position.y = -crouch * 0.12;
       body.position.z = 0;
+      // Right arm: wind back, swing outward to full extension at
+      // release (0.24), then guide the orbiting blade, catch at 0.86.
       armRight.shoulder.rotation.z = track(progress, [
         [0, IDLE_RIGHT_SHOULDER.z],
-        [0.18, 0.4],
-        [0.3, 1.45],
-        [0.82, 1.45],
+        [0.14, 0.55],
+        [0.24, -1.5],
+        [0.82, -1.25],
+        [0.9, -0.7],
         [1, IDLE_RIGHT_SHOULDER.z],
       ]);
       armRight.shoulder.rotation.x = track(progress, [
         [0, IDLE_RIGHT_SHOULDER.x],
-        [0.3, -0.15],
-        [0.82, -0.15],
+        [0.14, 0.35],
+        [0.24, -0.25],
+        [0.82, -0.35],
         [1, IDLE_RIGHT_SHOULDER.x],
       ]);
-      armRight.elbow.rotation.x = -0.08;
-      armLeft.shoulder.rotation.z = -1.1;
-      armLeft.elbow.rotation.x = -0.3;
-      torso.rotation.x = 0.14 + crouch * 0.12;
-      torso.rotation.y = 0;
-      legLeft.hip.rotation.x = -0.4 - crouch * 0.3;
-      legLeft.knee.rotation.x = 0.5 + crouch * 0.6;
-      legRight.hip.rotation.x = 0.4 + crouch * 0.25;
-      legRight.knee.rotation.x = 0.45 + crouch * 0.55;
+      armRight.elbow.rotation.x = track(progress, [
+        [0, -0.6],
+        [0.14, -1.15],
+        [0.24, -0.05],
+        [0.82, -0.3],
+        [1, -0.6],
+      ]);
+      // Left hand on hip: elbow flared out, forearm across waist.
+      armLeft.shoulder.rotation.z = track(progress, [
+        [0, IDLE_LEFT_SHOULDER.z],
+        [0.2, 0.95],
+        [0.82, 0.95],
+        [1, IDLE_LEFT_SHOULDER.z],
+      ]);
+      armLeft.shoulder.rotation.x = track(progress, [
+        [0, IDLE_LEFT_SHOULDER.x],
+        [0.2, 0.3],
+        [0.82, 0.3],
+        [1, IDLE_LEFT_SHOULDER.x],
+      ]);
+      armLeft.elbow.rotation.x = track(progress, [
+        [0, -0.85],
+        [0.2, -1.85],
+        [0.82, -1.85],
+        [1, -0.85],
+      ]);
+      torso.rotation.x = 0.08 + crouch * 0.08;
+      torso.rotation.y = track(progress, [
+        [0, 0.06],
+        [0.14, 0.55],
+        [0.24, -0.35],
+        [0.82, -0.2],
+        [1, 0.06],
+      ]);
+      legLeft.hip.rotation.x = -0.35 - crouch * 0.25;
+      legLeft.knee.rotation.x = 0.45 + crouch * 0.5;
+      legRight.hip.rotation.x = 0.35 + crouch * 0.2;
+      legRight.knee.rotation.x = 0.4 + crouch * 0.45;
       legLeft.ankle.rotation.x = -0.3;
       legRight.ankle.rotation.x = -0.35;
       headGroup.rotation.y = 0;
-      whirlwindRing.visible = progress > 0.2 && progress < 0.85;
-      const ringScale = 0.7 + Math.sin(Math.min((progress - 0.2) / 0.65, 1) * Math.PI) * 0.55;
-      whirlwindRing.scale.set(ringScale, ringScale, 1);
-      whirlwindRing.rotation.z = spin * 1.4;
+      // Sword released 0.24 -> 0.86: orbits at blade height, tip
+      // leading tangentially, radius breathing with vortex strength.
+      const swordFlying = progress > 0.24 && progress < 0.86;
+      setOrbitSword(swordFlying);
+      whirlwindRing.visible = progress > 0.14 && progress < 0.92;
+      if (whirlwindRing.visible) {
+        const vortexStrength = Math.sin(
+          Math.min(Math.max((progress - 0.14) / 0.78, 0), 1) * Math.PI,
+        );
+        const vortexScale = 0.75 + vortexStrength * 0.55;
+        whirlwindRing.scale.set(vortexScale, 0.8 + vortexStrength * 0.45, vortexScale);
+        whirlwindRing.rotation.y = spin * 1.15;
+        windRibbonMaterial.opacity = 0.05 + vortexStrength * 0.14;
+        streakMaterial.opacity = 0.1 + vortexStrength * 0.26;
+        for (const orbiter of windOrbiters) {
+          const data = orbiter.userData;
+          const angle = data.angle + spin * data.speed;
+          const radius = data.radius * (0.8 + vortexStrength * 0.35);
+          orbiter.position.set(
+            Math.cos(angle) * radius,
+            data.height + Math.sin(spin * 2.2 + data.bob) * 0.14 + vortexStrength * 0.25,
+            Math.sin(angle) * radius,
+          );
+          orbiter.rotation.set(
+            data.leaf ? spin * 3 + data.bob : 0,
+            -angle,
+            data.leaf ? spin * 2.1 : 0.12,
+          );
+        }
+        if (swordFlying) {
+          const orbitAngle = spin * 1.55 + 0.8;
+          const orbitRadius = 1.45 + vortexStrength * 0.45;
+          orbitSword.position.set(
+            Math.cos(orbitAngle) * orbitRadius,
+            1.12 + Math.sin(spin * 1.8) * 0.18,
+            Math.sin(orbitAngle) * orbitRadius,
+          );
+          // Blade tangent to orbit, spinning around its own axis.
+          orbitSword.rotation.set(Math.PI / 2, -orbitAngle, spin * 2.4);
+        }
+        comboTrailMaterial.color.setHex(0xdff4ff);
+        comboTrail.visible = true;
+        comboTrailMaterial.opacity = vortexStrength * 0.2;
+        comboTrail.rotation.set(Math.PI / 2.4, 0, spin * 1.02);
+        comboTrail.scale.setScalar(1.25 + vortexStrength * 0.35);
+      } else {
+        comboTrail.visible = false;
+      }
       return;
     }
     if (skillId === 'dash-strike') {
@@ -1220,7 +1937,7 @@ export function createHero(): HeroRig {
         [1, IDLE_RIGHT_SHOULDER.z],
       ]);
       armRight.elbow.rotation.x = track(progress, [
-        [0, -0.22],
+        [0, -0.6],
         [0.28, -1],
         [0.52, -0.05],
         [1, -0.22],
@@ -1297,10 +2014,10 @@ export function createHero(): HeroRig {
       [1, IDLE_RIGHT_SHOULDER.z],
     ]);
     armRight.elbow.rotation.x = track(progress, [
-      [0, -0.22],
+      [0, -0.6],
       [0.42, -0.55],
       [0.66, -0.1],
-      [1, -0.22],
+      [1, -0.6],
     ]);
     armLeft.shoulder.rotation.x = track(progress, [
       [0, IDLE_LEFT_SHOULDER.x],
@@ -1364,20 +2081,20 @@ export function createHero(): HeroRig {
       crouch: number;
     }
   > = {
-    'diag-cut': { duration: 0.42, shoulderX: [-2.1, 0.75, 0.5], shoulderZ: [0.55, -0.45, 0.38], elbow: [-0.95, -0.05, -0.22], torsoY: [0.45, -0.42, 0.06], torsoX: [-0.06, 0.2, 0.02], bodyY: [0, -0.09, 0], bodyZ: [0, 0.14, 0], spinY: 0, trailRotationZ: -0.7, trailScale: 1, crouch: 0.4 },
-    backhand: { duration: 0.42, shoulderX: [-1.7, 0.65, 0.5], shoulderZ: [-0.75, 0.65, 0.38], elbow: [-1.15, -0.1, -0.22], torsoY: [-0.52, 0.48, 0.06], torsoX: [-0.02, 0.16, 0.02], bodyY: [0.02, -0.06, 0], bodyZ: [0, 0.18, 0], spinY: 0, trailRotationZ: 0.9, trailScale: 1, crouch: 0.3 },
-    'overhead-finisher': { duration: 0.55, shoulderX: [-2.85, 1.0, 0.5], shoulderZ: [0.25, -0.15, 0.38], elbow: [-0.8, -0.02, -0.22], torsoY: [0.3, -0.3, 0.06], torsoX: [-0.14, 0.38, 0.02], bodyY: [0.05, -0.16, 0], bodyZ: [-0.05, 0.42, 0.1], spinY: 0, trailRotationZ: 1.65, trailScale: 1.12, crouch: 0.7 },
-    'rising-launcher': { duration: 0.58, shoulderX: [1.15, -2.6, 0.5], shoulderZ: [0.7, -0.3, 0.38], elbow: [-0.25, -0.35, -0.22], torsoY: [0.5, -0.25, 0.06], torsoX: [0.42, -0.28, 0.02], bodyY: [-0.24, 0.22, 0], bodyZ: [0, 0.3, 0.05], spinY: 0, trailRotationZ: -2.2, trailScale: 1.15, crouch: 1 },
-    'cross-slash': { duration: 0.5, shoulderX: [-0.55, -0.35, 0.5], shoulderZ: [1.5, -1.35, 0.38], elbow: [-0.7, -0.08, -0.22], torsoY: [0.75, -0.8, 0.06], torsoX: [0.05, 0.12, 0.02], bodyY: [-0.05, -0.08, 0], bodyZ: [0, 0.34, 0.08], spinY: 0, trailRotationZ: 0.15, trailScale: 1.18, crouch: 0.45 },
-    'spin-slash': { duration: 0.62, shoulderX: [-0.3, -0.2, 0.5], shoulderZ: [1.45, 1.45, 0.38], elbow: [-0.15, -0.08, -0.22], torsoY: [0, 0, 0.06], torsoX: [0.18, 0.22, 0.02], bodyY: [-0.14, -0.1, 0], bodyZ: [0, 0.12, 0], spinY: Math.PI * 2, trailRotationZ: 0, trailScale: 1.3, crouch: 0.65 },
-    'overhead-crush': { duration: 0.72, shoulderX: [-3.05, 1.1, 0.5], shoulderZ: [0.1, -0.05, 0.38], elbow: [-0.65, -0.02, -0.22], torsoY: [0.18, -0.18, 0.06], torsoX: [-0.2, 0.48, 0.02], bodyY: [0.08, -0.24, 0], bodyZ: [-0.08, 0.4, 0.08], spinY: 0, trailRotationZ: 1.8, trailScale: 1.22, crouch: 0.9 },
-    'heavy-cleave': { duration: 0.7, shoulderX: [-2.9, 1.0, 0.5], shoulderZ: [0.4, -0.25, 0.38], elbow: [-0.85, -0.02, -0.22], torsoY: [0.42, -0.38, 0.06], torsoX: [-0.12, 0.4, 0.02], bodyY: [0.04, -0.18, 0], bodyZ: [-0.05, 0.44, 0.08], spinY: 0, trailRotationZ: 1.45, trailScale: 1.15, crouch: 0.75 },
-    'piercing-thrust': { duration: 0.48, shoulderX: [-0.9, -1.55, 0.5], shoulderZ: [0.55, 0.08, 0.38], elbow: [-1.5, -0.04, -0.22], torsoY: [0.55, -0.12, 0.06], torsoX: [-0.05, 0.3, 0.02], bodyY: [-0.06, -0.12, 0], bodyZ: [-0.14, 0.72, 0.15], spinY: 0, trailRotationZ: -0.25, trailScale: 0.72, crouch: 0.55 },
-    'sweep-knockdown': { duration: 0.6, shoulderX: [0.85, 0.55, 0.5], shoulderZ: [1.25, -1.5, 0.38], elbow: [-0.5, -0.12, -0.22], torsoY: [0.7, -0.85, 0.06], torsoX: [0.38, 0.44, 0.02], bodyY: [-0.3, -0.34, 0], bodyZ: [0, 0.3, 0.05], spinY: 0, trailRotationZ: -1.15, trailScale: 1.25, crouch: 1.25 },
-    'cyclone-slash': { duration: 0.7, shoulderX: [-1.4, -0.7, 0.5], shoulderZ: [1.3, 1.3, 0.38], elbow: [-0.4, -0.1, -0.22], torsoY: [0, 0, 0.06], torsoX: [-0.1, 0.05, 0.02], bodyY: [-0.12, 0.16, 0], bodyZ: [0, 0.18, 0], spinY: Math.PI * 3, trailRotationZ: 0.5, trailScale: 1.45, crouch: 0.5 },
-    'twin-crush': { duration: 0.78, shoulderX: [-2.7, 1.05, 0.5], shoulderZ: [-0.45, 0.35, 0.38], elbow: [-0.7, -0.02, -0.22], torsoY: [-0.45, 0.4, 0.06], torsoX: [-0.16, 0.44, 0.02], bodyY: [0.06, -0.22, 0], bodyZ: [-0.06, 0.46, 0.08], spinY: 0, trailRotationZ: 2.05, trailScale: 1.2, crouch: 0.85 },
-    'sky-launcher': { duration: 0.66, shoulderX: [1.3, -2.95, 0.5], shoulderZ: [0.85, -0.45, 0.38], elbow: [-0.2, -0.3, -0.22], torsoY: [0.62, -0.35, 0.06], torsoX: [0.5, -0.38, 0.02], bodyY: [-0.3, 0.34, 0], bodyZ: [0, 0.38, 0.05], spinY: 0, trailRotationZ: -2.5, trailScale: 1.28, crouch: 1.15 },
-    'ember-executioner': { duration: 0.92, shoulderX: [-3.2, 1.2, 0.5], shoulderZ: [0.05, -0.02, 0.38], elbow: [-0.55, -0.02, -0.22], torsoY: [0.12, -0.12, 0.06], torsoX: [-0.28, 0.58, 0.02], bodyY: [0.16, -0.3, 0], bodyZ: [-0.1, 0.52, 0.1], spinY: 0, trailRotationZ: 1.9, trailScale: 1.4, crouch: 1.1 },
+    'diag-cut': { duration: 0.42, shoulderX: [-2.1, 0.75, -0.42], shoulderZ: [0.55, -0.45, -0.22], elbow: [-0.95, -0.05, -0.6], torsoY: [0.45, -0.42, 0.06], torsoX: [-0.06, 0.2, 0.02], bodyY: [0, -0.09, 0], bodyZ: [0, 0.14, 0], spinY: 0, trailRotationZ: -0.7, trailScale: 1, crouch: 0.4 },
+    backhand: { duration: 0.42, shoulderX: [-1.7, 0.65, -0.42], shoulderZ: [-0.75, 0.65, -0.22], elbow: [-1.15, -0.1, -0.6], torsoY: [-0.52, 0.48, 0.06], torsoX: [-0.02, 0.16, 0.02], bodyY: [0.02, -0.06, 0], bodyZ: [0, 0.18, 0], spinY: 0, trailRotationZ: 0.9, trailScale: 1, crouch: 0.3 },
+    'overhead-finisher': { duration: 0.55, shoulderX: [-2.85, 1.0, -0.42], shoulderZ: [0.25, -0.15, -0.22], elbow: [-0.8, -0.02, -0.6], torsoY: [0.3, -0.3, 0.06], torsoX: [-0.14, 0.38, 0.02], bodyY: [0.05, -0.16, 0], bodyZ: [-0.05, 0.42, 0.1], spinY: 0, trailRotationZ: 1.65, trailScale: 1.12, crouch: 0.7 },
+    'rising-launcher': { duration: 0.58, shoulderX: [1.15, -2.6, -0.42], shoulderZ: [0.7, -0.3, -0.22], elbow: [-0.25, -0.35, -0.6], torsoY: [0.5, -0.25, 0.06], torsoX: [0.42, -0.28, 0.02], bodyY: [-0.24, 0.22, 0], bodyZ: [0, 0.3, 0.05], spinY: 0, trailRotationZ: -2.2, trailScale: 1.15, crouch: 1 },
+    'cross-slash': { duration: 0.5, shoulderX: [-0.55, -0.35, -0.42], shoulderZ: [1.5, -1.35, -0.22], elbow: [-0.7, -0.08, -0.6], torsoY: [0.75, -0.8, 0.06], torsoX: [0.05, 0.12, 0.02], bodyY: [-0.05, -0.08, 0], bodyZ: [0, 0.34, 0.08], spinY: 0, trailRotationZ: 0.15, trailScale: 1.18, crouch: 0.45 },
+    'spin-slash': { duration: 0.62, shoulderX: [-0.3, -0.2, -0.42], shoulderZ: [1.45, 1.45, -0.22], elbow: [-0.15, -0.08, -0.6], torsoY: [0, 0, 0.06], torsoX: [0.18, 0.22, 0.02], bodyY: [-0.14, -0.1, 0], bodyZ: [0, 0.12, 0], spinY: Math.PI * 2, trailRotationZ: 0, trailScale: 1.3, crouch: 0.65 },
+    'overhead-crush': { duration: 0.72, shoulderX: [-3.05, 1.1, -0.42], shoulderZ: [0.1, -0.05, -0.22], elbow: [-0.65, -0.02, -0.6], torsoY: [0.18, -0.18, 0.06], torsoX: [-0.2, 0.48, 0.02], bodyY: [0.08, -0.24, 0], bodyZ: [-0.08, 0.4, 0.08], spinY: 0, trailRotationZ: 1.8, trailScale: 1.22, crouch: 0.9 },
+    'heavy-cleave': { duration: 0.7, shoulderX: [-2.9, 1.0, -0.42], shoulderZ: [0.4, -0.25, -0.22], elbow: [-0.85, -0.02, -0.6], torsoY: [0.42, -0.38, 0.06], torsoX: [-0.12, 0.4, 0.02], bodyY: [0.04, -0.18, 0], bodyZ: [-0.05, 0.44, 0.08], spinY: 0, trailRotationZ: 1.45, trailScale: 1.15, crouch: 0.75 },
+    'piercing-thrust': { duration: 0.48, shoulderX: [-0.9, -1.55, -0.42], shoulderZ: [0.55, 0.08, -0.22], elbow: [-1.5, -0.04, -0.6], torsoY: [0.55, -0.12, 0.06], torsoX: [-0.05, 0.3, 0.02], bodyY: [-0.06, -0.12, 0], bodyZ: [-0.14, 0.72, 0.15], spinY: 0, trailRotationZ: -0.25, trailScale: 0.72, crouch: 0.55 },
+    'sweep-knockdown': { duration: 0.6, shoulderX: [0.85, 0.55, -0.42], shoulderZ: [1.25, -1.5, -0.22], elbow: [-0.5, -0.12, -0.6], torsoY: [0.7, -0.85, 0.06], torsoX: [0.38, 0.44, 0.02], bodyY: [-0.3, -0.34, 0], bodyZ: [0, 0.3, 0.05], spinY: 0, trailRotationZ: -1.15, trailScale: 1.25, crouch: 1.25 },
+    'cyclone-slash': { duration: 0.7, shoulderX: [-1.4, -0.7, -0.42], shoulderZ: [1.3, 1.3, -0.22], elbow: [-0.4, -0.1, -0.6], torsoY: [0, 0, 0.06], torsoX: [-0.1, 0.05, 0.02], bodyY: [-0.12, 0.16, 0], bodyZ: [0, 0.18, 0], spinY: Math.PI * 3, trailRotationZ: 0.5, trailScale: 1.45, crouch: 0.5 },
+    'twin-crush': { duration: 0.78, shoulderX: [-2.7, 1.05, -0.42], shoulderZ: [-0.45, 0.35, -0.22], elbow: [-0.7, -0.02, -0.6], torsoY: [-0.45, 0.4, 0.06], torsoX: [-0.16, 0.44, 0.02], bodyY: [0.06, -0.22, 0], bodyZ: [-0.06, 0.46, 0.08], spinY: 0, trailRotationZ: 2.05, trailScale: 1.2, crouch: 0.85 },
+    'sky-launcher': { duration: 0.66, shoulderX: [1.3, -2.95, -0.42], shoulderZ: [0.85, -0.45, -0.22], elbow: [-0.2, -0.3, -0.6], torsoY: [0.62, -0.35, 0.06], torsoX: [0.5, -0.38, 0.02], bodyY: [-0.3, 0.34, 0], bodyZ: [0, 0.38, 0.05], spinY: 0, trailRotationZ: -2.5, trailScale: 1.28, crouch: 1.15 },
+    'ember-executioner': { duration: 0.92, shoulderX: [-3.2, 1.2, -0.42], shoulderZ: [0.05, -0.02, -0.22], elbow: [-0.55, -0.02, -0.6], torsoY: [0.12, -0.12, 0.06], torsoX: [-0.28, 0.58, 0.02], bodyY: [0.16, -0.3, 0], bodyZ: [-0.1, 0.52, 0.1], spinY: 0, trailRotationZ: 1.9, trailScale: 1.4, crouch: 1.1 },
   };
 
   function poseComboMove(style: ComboAnimId, progress: number): void {
@@ -1547,12 +2264,109 @@ export function createHero(): HeroRig {
     }
   }
 
-  // Idle hero pose from the concept: katana angled down across the body,
-  // shield held out at the left side, weight planted.
-  const IDLE_RIGHT_SHOULDER = { x: 0.5, z: 0.38 };
-  const IDLE_LEFT_SHOULDER = { x: -0.28, z: -0.2 };
+  // Idle ready guard: right arm forward on his own side (-X), elbow
+  // bent so the katana points up-forward, edge up. (Old pose pulled
+  // the arm across the body with tip down at his legs — read as the
+  // sword held backward.)
+  const IDLE_RIGHT_SHOULDER = { x: -0.3, z: -0.4 }; // relaxed, arm out (target image)
+  const IDLE_LEFT_SHOULDER = { x: -0.28, z: 0.16 }; // +X side: outward is +z
 
   const smoothJoints: THREE.Group[] = [];
+  // Baked KayKit CC0 clips blended over the procedural pose:
+  // locomotion/idle/attack/heavy/hit/death/dodge/block come from
+  // real animation data; combo branches, skills, finishers, charge,
+  // deflect and cape stay procedural layers on top.
+  const locomotionClips = new LocomotionClips();
+  const clipJointGroups: Record<string, THREE.Group> = {
+    body,
+    torso,
+    head: headGroup,
+    shoulderR: armRight.shoulder,
+    elbowR: armRight.elbow,
+    shoulderL: armLeft.shoulder,
+    elbowL: armLeft.elbow,
+    hipR: legRight.hip,
+    kneeR: legRight.knee,
+    ankleR: legRight.ankle,
+    hipL: legLeft.hip,
+    kneeL: legLeft.knee,
+    ankleL: legLeft.ankle,
+  };
+  const clipScratchQuaternion = new THREE.Quaternion();
+  function applyClipPose(deltaSeconds: number): void {
+    const proceduralOnly =
+      activeFinisher || activeSkill || comboMove || charging ||
+      deflectElapsedSeconds < 0.38 || potionElapsedSeconds < 0.9 ||
+      interactElapsedSeconds < 1.1 || victoryElapsedSeconds < 1.8 ||
+      knockdownElapsedSeconds < 1.3 || staggerElapsedSeconds < 1.5;
+    locomotionClips.advance(deltaSeconds, locomotionSpeed);
+    if (proceduralOnly) return;
+    let pose;
+    let weight: number;
+    // Attacks/heavy: the downloaded arm clips retarget badly (see
+    // clip-player.ts) and fought the designed sword arcs/trails, so
+    // arms stay fully procedural; the clip only drives body/legs.
+    let armMode: 'variation' | 'procedural' = 'variation';
+    if (deathElapsedSeconds < 10) {
+      pose = sampleClip('death', Math.min(1, deathElapsedSeconds / 0.9) * clipDuration('death'));
+      weight = 0.9;
+    } else if (dodgeElapsedSeconds < 0.34) {
+      pose = sampleClip('dodge', (dodgeElapsedSeconds / 0.34) * clipDuration('dodge'));
+      weight = 0.85;
+    } else if (hitElapsedSeconds < (hitHeavy ? 0.55 : 0.32)) {
+      const duration = hitHeavy ? 0.55 : 0.32;
+      pose = sampleClip('hit', (hitElapsedSeconds / duration) * clipDuration('hit'));
+      weight = 0.8;
+    } else if (attackElapsedSeconds < ATTACK_DURATION_SECONDS) {
+      const clipName = ['attack1', 'attack2', 'attack3'][comboStep] ?? 'attack1';
+      pose = sampleClip(
+        clipName,
+        (attackElapsedSeconds / ATTACK_DURATION_SECONDS) * clipDuration(clipName),
+      );
+      weight = 0.55;
+      armMode = 'procedural';
+    } else if (heavyElapsedSeconds < HEAVY_DURATION_SECONDS) {
+      pose = sampleClip('heavy', (heavyElapsedSeconds / HEAVY_DURATION_SECONDS) * clipDuration('heavy'));
+      weight = 0.55;
+      armMode = 'procedural';
+    } else if (blocking) {
+      pose = sampleClip('block', elapsedSeconds % clipDuration('block'));
+      weight = 0.75;
+    } else {
+      pose = locomotionClips.pose(locomotionSpeed);
+      // Idle keeps more of the procedural ready-guard (katana up);
+      // moving gaits are mostly the baked clip.
+      weight = locomotionSpeed < 0.15 ? 0.45 : 0.9;
+    }
+    pose.joints.forEach((quaternion, jointName) => {
+      const jointGroup = clipJointGroups[jointName];
+      if (!jointGroup || isArmJoint(jointName)) return;
+      clipScratchQuaternion.setFromEuler(jointGroup.rotation);
+      clipScratchQuaternion.slerp(quaternion, weight);
+      jointGroup.rotation.setFromQuaternion(clipScratchQuaternion);
+    });
+    if (armMode === 'variation') {
+      // Shoulders: corrected clip swing premultiplied over the
+      // procedural base (which carries the outward roll clearing
+      // torso/armor). Elbows: blend toward the clip's bend angle.
+      const swingScale = blocking ? 0.25 : locomotionSpeed < 0.15 ? 0.6 : 1;
+      pose.armVariation.forEach((variation, jointName) => {
+        const jointGroup = clipJointGroups[jointName];
+        if (!jointGroup) return;
+        clipScratchQuaternion.identity().slerp(variation, swingScale);
+        const base = new THREE.Quaternion().setFromEuler(jointGroup.rotation);
+        jointGroup.rotation.setFromQuaternion(clipScratchQuaternion.multiply(base));
+      });
+      pose.elbowBend.forEach((bend, jointName) => {
+        const jointGroup = clipJointGroups[jointName];
+        if (!jointGroup) return;
+        const blendWeight = blocking ? 0.2 : 0.5;
+        jointGroup.rotation.x += (-bend - jointGroup.rotation.x) * blendWeight;
+      });
+    }
+    body.position.x += pose.bodyPos.x * weight;
+    body.position.y += pose.bodyPos.y * weight;
+  }
   function update(deltaSeconds: number): void {
     if (smoothJoints.length === 0) {
       smoothJoints.push(
@@ -1634,7 +2448,7 @@ export function createHero(): HeroRig {
     legLeft.ankle.rotation.x = -0.02;
     armLeft.shoulder.rotation.x = IDLE_LEFT_SHOULDER.x + breath * 0.03;
     armLeft.shoulder.rotation.z = IDLE_LEFT_SHOULDER.z;
-    armLeft.elbow.rotation.x = -0.85;
+    armLeft.elbow.rotation.x = -0.32; // arm hangs near-straight (target)
     body.position.y = breath * 0.012;
     body.position.x = weightShift * 0.028;
     body.rotation.z = weightShift * 0.022;
@@ -1647,7 +2461,7 @@ export function createHero(): HeroRig {
     if (!attacking) {
       armRight.shoulder.rotation.x = IDLE_RIGHT_SHOULDER.x + breath * 0.03;
       armRight.shoulder.rotation.z = IDLE_RIGHT_SHOULDER.z;
-      armRight.elbow.rotation.x = -0.22;
+      armRight.elbow.rotation.x = -0.28;
     }
     // Turn in place: feet shuffle while facing changes at idle,
     // fading out as real gait takes over.
@@ -1733,7 +2547,7 @@ export function createHero(): HeroRig {
         armLeft.shoulder.rotation.x,
         -0.1 + Math.sin(phase) * gait.armSwing,
       );
-      armLeft.shoulder.rotation.z = blendPose(armLeft.shoulder.rotation.z, -0.16);
+      armLeft.shoulder.rotation.z = blendPose(armLeft.shoulder.rotation.z, 0.2); // outward roll, clears armor
       armLeft.elbow.rotation.x = blendPose(
         armLeft.elbow.rotation.x,
         gait.elbowBase - Math.max(0, Math.sin(phase)) * 0.35,
@@ -1741,9 +2555,9 @@ export function createHero(): HeroRig {
       if (!attacking) {
         armRight.shoulder.rotation.x = blendPose(
           armRight.shoulder.rotation.x,
-          0.15 - Math.sin(phase) * gait.armSwing,
+          -0.3 - Math.sin(phase) * gait.armSwing * 0.7,
         );
-        armRight.shoulder.rotation.z = blendPose(armRight.shoulder.rotation.z, 0.16);
+        armRight.shoulder.rotation.z = blendPose(armRight.shoulder.rotation.z, -0.26); // outward roll, clears armor
         armRight.elbow.rotation.x = blendPose(
           armRight.elbow.rotation.x,
           gait.elbowBase - Math.max(0, -Math.sin(phase)) * 0.35,
@@ -1773,6 +2587,7 @@ export function createHero(): HeroRig {
       if (progress >= 1) {
         activeSkill = null;
         whirlwindRing.visible = false;
+        setOrbitSword(false);
         slamRing.visible = false;
         body.rotation.y = 0;
         body.position.z = 0;
@@ -1815,6 +2630,7 @@ export function createHero(): HeroRig {
     }
 
     poseOverlays();
+    applyClipPose(deltaSeconds);
 
     // Action entry crossfade: blend from the pose captured when the
     // attack/combo/skill started into anticipation. Chained combos
@@ -1844,11 +2660,30 @@ export function createHero(): HeroRig {
     }
 
     // Secondary motion: scabbard + topknot sway against body motion.
-    scabbard.rotation.x = -0.18 + Math.sin(elapsedSeconds * 2.1) * 0.03 -
+    scabbard.rotation.x = 0.38 + Math.sin(elapsedSeconds * 2.1) * 0.03 -
       (locomoting ? Math.sin(walkPhase) * 0.07 : 0);
     topknot.rotation.x = Math.sin(elapsedSeconds * 1.9) * 0.025 -
       (locomoting ? Math.abs(Math.sin(walkPhase)) * 0.06 : 0);
     topknot.rotation.z = Math.sin(elapsedSeconds * 1.6) * 0.03;
+    // Ponytail sway: the three strand layers pivot at the tie with
+    // phase lag between them, streaming back with speed and whipping
+    // during whirlwind. Tips travel furthest, roots stay tied.
+    const tailStream = Math.min(1, locomotionSpeed / 6);
+    const tailWhip = activeSkill?.id === 'whirlwind' ? 0.55 : 0;
+    ponytailStrandGroups.forEach((strandGroup, layerIndex) => {
+      const lag = layerIndex * 0.7;
+      strandGroup.rotation.x =
+        -0.06 + tailStream * (0.14 + layerIndex * 0.05) +
+        Math.sin(elapsedSeconds * 2.3 - lag + (locomoting ? walkPhase * 0.9 : 0)) *
+          (0.03 + tailStream * 0.05 + tailWhip * 0.14);
+      strandGroup.rotation.z =
+        0.04 + tailStream * 0.12 +
+        Math.sin(elapsedSeconds * 1.8 - lag + (locomoting ? walkPhase * 0.7 : 0)) *
+        (0.035 + tailStream * 0.08 + tailWhip * 0.2);
+      strandGroup.rotation.y =
+        0.05 + tailStream * 0.16 +
+        Math.sin(elapsedSeconds * 1.45 - lag) * (0.02 + tailStream * 0.05);
+    });
 
     // Animation smoothing / crossfade: blend previous pose toward the
     // target pose. Attacks/deflects stay snappy, idle settles soft.

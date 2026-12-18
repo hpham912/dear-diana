@@ -171,38 +171,43 @@ export function createShieldTower(): THREE.Group {
   return shield;
 }
 
-// STARTING shield (lowest tier): battered round shield — dull wood
-// planks, rusted rim, dents, a crack and a rope repair. No crest.
+// STARTING shield: dark kite shield (Option 2 sheet) — faceted
+// blackened face, red slash mark, worn rim, tassel. Origin at grip,
+// face +Z, pushed out so it clears forearm/torso.
 export function createShieldBattered(): THREE.Group {
   const shield = new THREE.Group();
-  const backDisc = cylinder(0.345, 0.345, 0.03, 16, 'woodDark', [0, 0, 0.02], 'cloth');
-  backDisc.rotation.x = Math.PI / 2;
-  shield.add(backDisc);
-  const face = cylinder(0.325, 0.335, 0.035, 16, 'wood', [0, 0, 0.045], 'cloth');
-  face.rotation.x = Math.PI / 2;
+  shield.rotation.z = Math.PI / 2; // kite point down in grip
+  const outline: Array<[number, number]> = [
+    [-0.2, 0.34], [-0.07, 0.42], [0.1, 0.4], [0.22, 0.3],
+    [0.24, 0.05], [0.17, -0.28], [0.02, -0.48], [-0.14, -0.3], [-0.22, -0.02],
+  ];
+  shield.add(plate(outline, 0.035, 'steelBlack', [0, 0, 0.09], 'metal'));
+  const faceOutline = outline.map(([x, y]) => [x * 0.86, y * 0.88] as [number, number]);
+  const face = plate(faceOutline, 0.025, 'ironDark', [0, 0.01, 0.115], 'metal');
   shield.add(face);
-  const rim = torus(0.34, 0.02, 'rustBrown', [0, 0, 0.045], 'metal');
-  shield.add(rim);
-  // Plank seams, one plank replaced with paler wood.
-  [-0.2, -0.07, 0.07, 0.2].forEach((seamX) => {
-    shield.add(box(0.02, 0.58, 0.012, 'woodDark', [seamX, 0, 0.068], 'cloth'));
+  // Facet planes: angled lighter/darker panels like hammered steel.
+  const facetLeft = plate([[-0.16, 0.3], [-0.02, 0.36], [-0.03, -0.05], [-0.17, -0.12]],
+    0.014, 'steelDark', [0, 0, 0.132], 'metal');
+  facetLeft.rotation.y = 0.1;
+  shield.add(facetLeft);
+  const facetRight = plate([[0.03, 0.34], [0.18, 0.26], [0.19, -0.02], [0.04, -0.2]],
+    0.014, 'steelBlack', [0, 0, 0.13], 'metal');
+  facetRight.rotation.y = -0.12;
+  shield.add(facetRight);
+  // Red slash across the face (sheet mark).
+  const slash = box(0.035, 0.52, 0.012, 'obiRed', [0.045, -0.02, 0.145], 'matte');
+  slash.rotation.z = 0.62;
+  shield.add(slash);
+  const slashThin = box(0.014, 0.4, 0.012, 'obiRedDark', [0.1, -0.05, 0.145], 'matte');
+  slashThin.rotation.z = 0.62;
+  shield.add(slashThin);
+  // Edge rivets + center ridge + grip + red tassel.
+  outline.forEach(([x, y]) => {
+    shield.add(ball(0.011, 0.011, 0.011, 'iron', [x * 0.92, y * 0.94, 0.132], 'metal', 5, 4));
   });
-  shield.add(box(0.12, 0.52, 0.014, 'thatch', [0.14, -0.02, 0.066], 'cloth'));
-  // Dented iron boss, off-center from a bad repair.
-  shield.add(ball(0.08, 0.08, 0.055, 'ironDark', [0.015, -0.01, 0.075], 'metal', 8, 6));
-  shield.add(ball(0.035, 0.03, 0.02, 'rustOrange', [0.05, 0.03, 0.105], 'matte', 6, 5));
-  // Crack running from the boss to the rim + rope lashing across it.
-  const crack = box(0.018, 0.3, 0.012, 'steelBlack', [-0.09, 0.16, 0.07], 'matte');
-  crack.rotation.z = 0.45;
-  shield.add(crack);
-  [-0.05, 0.02, 0.09].forEach((lashY) => {
-    const lashing = box(0.16, 0.025, 0.016, 'clothFaded', [-0.1, 0.16 + lashY, 0.074], 'cloth');
-    lashing.rotation.z = -0.45;
-    shield.add(lashing);
-  });
-  [[-0.22, -0.15], [0.24, 0.18], [0.1, -0.26]].forEach(([dentX, dentY]) => {
-    shield.add(ball(0.045, 0.035, 0.014, 'woodDark', [dentX, dentY, 0.066], 'cloth', 6, 5));
-  });
-  shield.add(box(0.05, 0.3, 0.04, 'leatherDark', [0, 0, -0.02], 'cloth'));
+  shield.add(box(0.022, 0.72, 0.016, 'steelDark', [0, 0, 0.138], 'metal'));
+  shield.add(box(0.05, 0.3, 0.04, 'leatherDark', [0, 0, 0.0], 'cloth'));
+  shield.add(cylinder(0.012, 0.02, 0.11, 6, 'obiRed', [0.14, -0.42, 0.1], 'cloth'));
+  shield.add(ball(0.02, 0.028, 0.02, 'obiRedDark', [0.14, -0.36, 0.1], 'cloth', 6, 5));
   return shield;
 }

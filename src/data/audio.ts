@@ -39,6 +39,7 @@ export type SfxId =
   | 'block-clank'
   | 'block-thud'
   | 'dodge-whoosh'
+  | 'wind-whirl'
   | 'perilous-warning'
   | 'posture-break';
 
@@ -57,13 +58,13 @@ export interface SfxDefinition {
 
 export const SFX: SfxDefinition[] = [
   // Misses are air only: a whoosh, no contact sound at all.
-  { id: 'sword-light', recipe: 'noise-sweep', frequency: 2400, frequencyEnd: 700, durationSeconds: 0.16, gain: 0.22, variation: 0.15 },
-  { id: 'sword-heavy', recipe: 'noise-sweep', frequency: 1600, frequencyEnd: 320, durationSeconds: 0.34, gain: 0.36, variation: 0.1 },
+  { id: 'sword-light', recipe: 'noise-sweep', frequency: 2800, frequencyEnd: 650, durationSeconds: 0.18, gain: 0.3, variation: 0.15 },
+  { id: 'sword-heavy', recipe: 'noise-sweep', frequency: 1900, frequencyEnd: 280, durationSeconds: 0.38, gain: 0.48, variation: 0.1 },
   { id: 'sword-charge', recipe: 'tone', frequency: 180, frequencyEnd: 520, durationSeconds: 0.9, gain: 0.12, variation: 0 },
   // Blade into monster flesh: wet slash/tear + body thump. NEVER
   // metallic — metal is sword-vs-sword only (Hoang's rule).
-  { id: 'impact-flesh', recipe: 'slash-tear', frequency: 2100, frequencyEnd: 260, durationSeconds: 0.22, gain: 0.52, variation: 0.18 },
-  { id: 'impact-flesh-heavy', recipe: 'slash-tear', frequency: 1500, frequencyEnd: 150, durationSeconds: 0.36, gain: 0.68, variation: 0.12 },
+  { id: 'impact-flesh', recipe: 'slash-tear', frequency: 2600, frequencyEnd: 220, durationSeconds: 0.24, gain: 0.68, variation: 0.18 },
+  { id: 'impact-flesh-heavy', recipe: 'slash-tear', frequency: 1900, frequencyEnd: 130, durationSeconds: 0.42, gain: 0.88, variation: 0.12 },
   // Poise/guard breaks are body/posture events, not blade contact:
   // dull thumps, no ring.
   { id: 'poise-break', recipe: 'thump', frequency: 210, frequencyEnd: 75, durationSeconds: 0.3, gain: 0.42, variation: 0.1 },
@@ -101,6 +102,8 @@ export const SFX: SfxDefinition[] = [
   { id: 'block-clank', recipe: 'cluster', frequency: 1900, durationSeconds: 0.28, gain: 0.34, variation: 0.08 },
   { id: 'block-thud', recipe: 'thump', frequency: 150, frequencyEnd: 70, durationSeconds: 0.13, gain: 0.22, variation: 0.12 },
   { id: 'dodge-whoosh', recipe: 'noise-sweep', frequency: 900, frequencyEnd: 260, durationSeconds: 0.22, gain: 0.2, variation: 0.15 },
+  // Whirlwind wind: long rising noise sweep, layered per spin tick.
+  { id: 'wind-whirl', recipe: 'noise-sweep', frequency: 420, frequencyEnd: 2100, durationSeconds: 0.85, gain: 0.42, variation: 0.08 },
   { id: 'perilous-warning', recipe: 'tone', frequency: 1180, frequencyEnd: 1180, durationSeconds: 0.34, gain: 0.34, variation: 0 },
   { id: 'posture-break', recipe: 'thump', frequency: 130, frequencyEnd: 48, durationSeconds: 0.55, gain: 0.55, variation: 0.05 },
 ];

@@ -22,31 +22,22 @@ function lamellarSkirtRow(
   radiusZ: number,
   style: LamellarStyle,
 ): THREE.Group {
+  // One clean panel per slot (readability pass: no per-plate lacing
+  // cords/dots — they read as a cage at gameplay distance).
   const row = new THREE.Group();
-  const panelCount = 10;
+  const panelCount = 9;
   for (let panelIndex = 0; panelIndex < panelCount; panelIndex += 1) {
     const angle = (panelIndex / panelCount) * Math.PI * 2;
-    // Skip the front-center panel (angle near +Z) for the leg split.
     const normalizedAngle = Math.atan2(Math.sin(angle), Math.cos(angle));
-    if (Math.abs(normalizedAngle) < 0.32) {
-      continue;
+    if (Math.abs(normalizedAngle) < 0.34) {
+      continue; // front split for the legs
     }
-    const panelX = Math.sin(angle) * radiusX;
-    const panelZ = Math.cos(angle) * radiusZ;
-    const panel = groupAt([panelX, rowY, panelZ]);
+    const panel = groupAt([Math.sin(angle) * radiusX, rowY, Math.cos(angle) * radiusZ]);
     panel.rotation.y = angle;
-    panel.rotation.x = 0.16; // flare outward at the bottom
-    const plateKey = panelIndex % 2 === 0 ? style.plateKey : style.plateAltKey;
-    // Detail pass 2: three individual small plates per panel with gaps,
-    // vertical lacing cords through each plate + horizontal top cord.
-    [-0.052, 0, 0.052].forEach((plateX, plateIndex) => {
-      panel.add(taperedBox(0.052, 0.056, 0.028, 0.032, 0.145,
-        plateIndex === 1 ? style.plateAltKey : plateKey, [plateX, 0, 0], 'metal'));
-      panel.add(box(0.0045, 0.13, 0.006, style.lacingKey, [plateX, 0, 0.018], 'cloth'));
-      panel.add(ball(0.007, 0.007, 0.007, style.lacingKey, [plateX, 0.058, 0.022], 'cloth', 4, 3));
-    });
-    panel.add(box(0.15, 0.007, 0.006, style.lacingKey, [0, 0.055, 0.018], 'cloth'));
-    panel.add(box(0.15, 0.006, 0.006, style.lacingKey, [0, -0.06, 0.018], 'cloth'));
+    panel.rotation.x = 0.14;
+    panel.add(taperedBox(0.13, 0.14, 0.026, 0.03, 0.115,
+      panelIndex % 2 === 0 ? style.plateKey : style.plateAltKey, [0, 0, 0], 'metal'));
+    panel.add(box(0.13, 0.014, 0.01, style.lacingKey, [0, -0.048, 0.014], 'cloth'));
     row.add(panel);
   }
   return row;
@@ -57,53 +48,30 @@ function lamellarSkirt(style: LamellarStyle, rowCount = 4): THREE.Group {
   for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
     skirt.add(
       lamellarSkirtRow(
-        -0.34 - rowIndex * 0.125,
-        0.235 + rowIndex * 0.022,
-        0.185 + rowIndex * 0.02,
+        -0.335 - rowIndex * 0.098,
+        0.208 + rowIndex * 0.012,
+        0.152 + rowIndex * 0.01,
         style,
       ),
     );
   }
   // Dark mail/cloth underlayer showing through the front split.
-  skirt.add(taperedBox(0.3, 0.38, 0.24, 0.3, 0.5, 'clothDark', [0, -0.52, -0.01], 'cloth'));
+  skirt.add(taperedBox(0.3, 0.36, 0.22, 0.26, 0.32, 'clothDark', [0, -0.45, -0.01], 'cloth'));
   return skirt;
 }
 
-// Sode: layered lamellar shoulder guards hanging over the upper arm.
+// Sode: three clean lamellar rows over the upper arm.
 function sode(sideSign: number, style: LamellarStyle, scale = 1): THREE.Group {
-  const guard = groupAt([0.335 * sideSign, 0.2, 0]);
-  // Shoulder cap dome.
-  guard.add(ball(0.13 * scale, 0.085 * scale, 0.145 * scale, style.plateKey, [0, 0.03, 0], 'metal'));
-  guard.add(torus(0.125 * scale, 0.014, style.lacingKey, [0, 0.005, 0], 'cloth')).children;
-  const capTrim = guard.children[guard.children.length - 1] as THREE.Mesh;
-  capTrim.rotation.x = Math.PI / 2;
-  capTrim.scale.set(1, 1.12, 1);
-  // Four hanging lamellar rows, each wider and further out.
-  for (let rowIndex = 0; rowIndex < 4; rowIndex += 1) {
-    const rowY = -0.05 - rowIndex * 0.105 * scale;
-    const rowOut = (0.015 + rowIndex * 0.02) * sideSign;
-    const rowWidth = (0.3 + rowIndex * 0.025) * scale;
-    const row = groupAt([rowOut, rowY, 0]);
-    row.rotation.z = -0.1 * sideSign;
-    // Three plates across (front / side / back) so it wraps the arm.
-    [-1, 0, 1].forEach((acrossIndex) => {
-      const plateMesh = taperedBox(
-        0.028,
-        0.032,
-        rowWidth / 3,
-        rowWidth / 3 + 0.012,
-        0.11 * scale,
-        acrossIndex === 0 ? style.plateKey : style.plateAltKey,
-        [0, 0, (acrossIndex * rowWidth) / 3],
-        'metal',
-      );
-      row.add(plateMesh);
-    });
-    // Lacing cords hanging down the sode row face + bottom trim.
-    [-0.09, 0, 0.09].forEach((cordZ) => {
-      row.add(box(0.005, 0.1 * scale, 0.007, style.lacingKey, [0.02 * sideSign, 0, cordZ * scale], 'cloth'));
-    });
-    row.add(box(0.012, 0.014, rowWidth, style.lacingKey, [0.018 * sideSign, -0.052 * scale, 0], 'cloth'));
+  const guard = groupAt([0.362 * sideSign, 0.15, 0]);
+  guard.rotation.z = -0.1 * sideSign; // cap sits ON the shoulder ball, not floating
+  guard.add(taperedBox(0.2 * scale, 0.24 * scale, 0.24 * scale, 0.27 * scale, 0.08 * scale, style.plateKey, [0.02 * sideSign, 0.05, 0], 'metal'));
+  for (let rowIndex = 0; rowIndex < 3; rowIndex += 1) {
+    const rowWidth = (0.21 + rowIndex * 0.018) * scale;
+    const row = groupAt([(0.01 + rowIndex * 0.014) * sideSign, -0.045 - rowIndex * 0.088 * scale, 0]);
+    row.rotation.z = -0.08 * sideSign;
+    row.add(taperedBox(0.028, 0.034, rowWidth, rowWidth + 0.016, 0.09 * scale,
+      rowIndex % 2 === 0 ? style.plateKey : style.plateAltKey, [0, 0, 0], 'metal'));
+    row.add(box(0.012, 0.014, rowWidth, style.lacingKey, [0.018 * sideSign, -0.04 * scale, 0], 'cloth'));
     guard.add(row);
   }
   return guard;
@@ -120,37 +88,37 @@ function breastplate(
 ): THREE.Group {
   // Worn starting gear: no polished silver, no crest gem — dull iron,
   // rust blooms, scratches and dents over the same shaped shell.
-  const ridgeKey: PaletteKey = worn ? 'iron' : 'silver';
+  const ridgeKey: PaletteKey = worn ? 'steelLight' : 'silver';
   const crestKey: PaletteKey = worn ? 'ironDark' : 'silver';
   const featherKey: PaletteKey = worn ? 'iron' : 'steelLight';
   const chest = new THREE.Group();
   chest.add(
-    taperedBox(0.5 * bulk, 0.37 * bulk, 0.31, 0.25, 0.48, shellKey, [0, 0.02, 0], 'metal'),
+    taperedBox(0.43 * bulk, 0.34 * bulk, 0.27, 0.22, 0.46, shellKey, [0, 0.02, 0], 'metal'),
   );
   // Front plate silhouette: wide chest, pointed lower plackart.
   const front = plate(
     [
-      [-0.21 * bulk, 0.24],
+      [-0.185 * bulk, 0.24],
       [-0.1 * bulk, 0.285],
       [0.1 * bulk, 0.285],
-      [0.21 * bulk, 0.24],
-      [0.2 * bulk, 0.02],
+      [0.185 * bulk, 0.24],
+      [0.175 * bulk, 0.02],
       [0.15 * bulk, -0.18],
       [0, -0.27],
       [-0.15 * bulk, -0.18],
-      [-0.2 * bulk, 0.02],
+      [-0.175 * bulk, 0.02],
     ],
-    0.035,
+    0.03,
     frontKey,
-    [0, 0.02, 0.148],
+    [0, 0.02, 0.132],
     'metal',
   );
   chest.add(front);
   // Central ridge running down the sternum.
-  const ridge = taperedBox(0.03, 0.018, 0.04, 0.028, 0.46, ridgeKey, [0, 0.03, 0.172], worn ? 'metal' : 'polished');
+  const ridge = taperedBox(0.044, 0.026, 0.04, 0.028, 0.44, ridgeKey, [0, 0.03, 0.15], worn ? 'metal' : 'polished');
   chest.add(ridge);
   // Angled pec plates either side of the ridge.
-  [-1, 1].forEach((sideSign) => {
+  if (!worn) [-1, 1].forEach((sideSign) => {
     // Fauld lames below the plackart.
     chest.add(
       taperedBox(0.2 * bulk, 0.22 * bulk, 0.03, 0.035, 0.07, frontKey, [
@@ -161,17 +129,17 @@ function breastplate(
     );
   });
   // Horizontal lame lines across the lower breastplate.
-  [-0.08, -0.16].forEach((lameY) => {
+  if (!worn) [-0.08, -0.16].forEach((lameY) => {
     chest.add(box(0.34 * bulk, 0.014, 0.012, shellKey, [0, lameY, 0.168], 'metal'));
   });
   // Gorget: steel collar ring at the neck.
-  const gorget = cylinder(0.115, 0.16, 0.09, 9, frontKey, [0, 0.29, 0], 'metal');
+  const gorget = cylinder(0.095, 0.13, 0.055, 9, frontKey, [0, 0.27, 0], 'metal');
   chest.add(gorget);
-  const gorgetTrim = torus(0.118, 0.012, trimKey, [0, 0.335, 0], 'metal');
+  const gorgetTrim = torus(0.098, 0.01, trimKey, [0, 0.3, 0], 'metal');
   gorgetTrim.rotation.x = Math.PI / 2;
   chest.add(gorgetTrim);
   // Trim lines + rivets down the front edges.
-  [-1, 1].forEach((sideSign) => {
+  if (!worn) [-1, 1].forEach((sideSign) => {
     const trimLine = box(0.016, 0.4, 0.012, trimKey, [0.185 * bulk * sideSign, 0.02, 0.16], 'metal');
     trimLine.rotation.z = 0.06 * sideSign;
     chest.add(trimLine);
@@ -185,6 +153,7 @@ function breastplate(
       );
     }
   });
+  if (!worn) {
   // Wing crest engraving (mock): silver center diamond + swept feather
   // plates each side, inset dark groove lines between feathers.
   const crestDiamond = plate(
@@ -271,75 +240,65 @@ function breastplate(
   for (let rivetIndex = 0; rivetIndex < 5; rivetIndex += 1) {
     chest.add(ball(0.009, 0.009, 0.009, 'goldDull', [0, 0.2 - rivetIndex * 0.1, 0.198], 'metal', 5, 4));
   }
+  }
   // Back plate (simple, cloak covers most of it).
-  chest.add(taperedBox(0.44 * bulk, 0.35 * bulk, 0.05, 0.045, 0.44, shellKey, [0, 0.03, -0.145], 'metal'));
+  chest.add(taperedBox(0.38 * bulk, 0.32 * bulk, 0.045, 0.04, 0.42, shellKey, [0, 0.03, -0.125], 'metal'));
   if (worn) {
-    // Rust blooms, chipped edge ticks, a dented lower corner and a
-    // cracked strap repair — poor ronin, not a knight.
-    const rustPatches: Array<[number, number, number, number]> = [
-      [-0.13, 0.16, 0.09, 0.07], [0.15, -0.05, 0.11, 0.09],
-      [-0.07, -0.19, 0.13, 0.06], [0.1, 0.22, 0.07, 0.05],
-      [-0.18, -0.12, 0.06, 0.1],
-    ];
-    rustPatches.forEach(([patchX, patchY, patchW, patchH], patchIndex) => {
-      const patch = box(patchW, patchH, 0.012, patchIndex % 2 ? 'rustOrange' : 'rustBrown',
-        [patchX * bulk, patchY, 0.19], 'matte');
-      patch.rotation.z = patchIndex * 0.35 - 0.5;
+    // Worn, not noisy: two muted rust blooms + one repair strap.
+    [[-0.12, 0.13, 0.08, 0.06], [0.13, -0.14, 0.09, 0.07]].forEach(([patchX, patchY, patchW, patchH], patchIndex) => {
+      const patch = box(patchW, patchH, 0.01, 'rustBrown', [patchX * bulk, patchY, 0.162], 'matte');
+      patch.rotation.z = patchIndex === 0 ? -0.3 : 0.25;
       chest.add(patch);
     });
-    [[-0.16, 0.05, 0.7], [0.12, 0.12, -0.5], [0.03, -0.13, 0.9]].forEach(([scratchX, scratchY, scratchRot]) => {
-      const scratch = box(0.11, 0.008, 0.01, 'steelBlack', [scratchX * bulk, scratchY, 0.196], 'metal');
-      scratch.rotation.z = scratchRot;
-      chest.add(scratch);
-    });
-    const dent = ball(0.055, 0.045, 0.02, 'ironDark', [0.17 * bulk, -0.22, 0.17], 'metal', 7, 5);
-    chest.add(dent);
-    const repairStrap = box(0.05, 0.34, 0.018, 'leatherDark', [-0.19 * bulk, -0.02, 0.17], 'cloth');
-    repairStrap.rotation.z = 0.18;
+    const repairStrap = box(0.04, 0.28, 0.014, 'leatherDark', [-0.16 * bulk, -0.02, 0.145], 'cloth');
+    repairStrap.rotation.z = 0.15;
     chest.add(repairStrap);
   }
   return chest;
 }
 
-// Green obi sash: wrapped band, front knot, hanging strips + tassels.
-function obiSash(sashKey: PaletteKey, accentKey: PaletteKey): THREE.Group {
-  const sash = new THREE.Group();
-  const band = cylinder(0.215, 0.225, 0.13, 10, sashKey, [0, -0.27, 0], 'cloth');
-  band.scale.set(1.08, 1, 0.86);
-  sash.add(band);
-  const bandTop = cylinder(0.21, 0.215, 0.035, 10, accentKey, [0, -0.215, 0], 'cloth');
-  bandTop.scale.set(1.08, 1, 0.86);
-  sash.add(bandTop);
-  // Knot at front-right + two hanging strips with tassels.
-  sash.add(ball(0.055, 0.045, 0.045, sashKey, [0.1, -0.26, 0.17], 'cloth'));
-  [0.07, 0.14].forEach((stripX, stripIndex) => {
-    const strip = taperedBox(0.045, 0.055, 0.015, 0.015, 0.34 - stripIndex * 0.07, sashKey, [
-      stripX,
-      -0.46 + stripIndex * 0.035,
-      0.185,
-    ], 'cloth');
-    strip.rotation.z = stripIndex === 0 ? 0.06 : -0.1;
-    sash.add(strip);
-    const tassel = groupAt([stripX + (stripIndex === 0 ? -0.01 : 0.02), -0.65 + stripIndex * 0.07, 0.19]);
-    for (let strandIndex = 0; strandIndex < 5; strandIndex += 1) {
-      const strand = cylinder(0.004, 0.007, 0.09, 4, accentKey, [
-        (strandIndex - 2) * 0.012,
-        -0.045,
-        0,
-      ], 'cloth');
-      strand.rotation.z = (strandIndex - 2) * 0.12;
-      tassel.add(strand);
+
+// Blackened lamellar cuirass (approved dark sheet): fitted shell with
+// horizontal lame rows wrapping chest/abdomen, cross strap, edge wear
+// rows in alternating steel tones. No slab breastplate front.
+function lamellarChest(style: LamellarStyle, worn = false): THREE.Group {
+  const chest = new THREE.Group();
+  // Sized over the base5 broad chest + robe shell (half-width 0.222).
+  const shell = cylinder(0.232, 0.188, 0.5, 22, 'clothBlack', [0, 0.02, 0], 'cloth', true);
+  shell.scale.set(1, 1, 0.68);
+  chest.add(shell);
+  for (let rowIndex = 0; rowIndex < 7; rowIndex += 1) {
+    const rowY = 0.235 - rowIndex * 0.072;
+    const radiusX = 0.24 - rowIndex * 0.007;
+    const radiusZ = 0.164 - rowIndex * 0.005;
+    const panelCount = 11;
+    for (let panelIndex = 0; panelIndex < panelCount; panelIndex += 1) {
+      const angle = (panelIndex / panelCount) * Math.PI * 2;
+      const panel = groupAt([Math.sin(angle) * radiusX, rowY, Math.cos(angle) * radiusZ]);
+      panel.rotation.y = angle;
+      panel.rotation.x = 0.1;
+      panel.add(taperedBox(0.132, 0.14, 0.024, 0.028, 0.078,
+        (rowIndex + panelIndex) % 2 === 0 ? style.plateKey : style.plateAltKey, [0, 0, 0], 'metal'));
+      if (rowIndex % 2 === 0) panel.add(box(0.132, 0.007, 0.008, style.lacingKey, [0, -0.034, 0.014], 'cloth'));
+      chest.add(panel);
     }
-    sash.add(tassel);
+  }
+  // Cross strap over the chest (sheet detail) + shoulder straps.
+  [-1, 1].forEach((sideSign) => {
+    const strap = box(0.026, 0.48, 0.014, 'leatherDark', [0.02 * sideSign, 0.05, 0.178], 'cloth');
+    strap.rotation.z = 0.62 * sideSign;
+    chest.add(strap);
   });
-  // Short sword / tanto tucked through the sash at the left hip.
-  const tanto = groupAt([-0.2, -0.24, 0.1]);
-  tanto.rotation.z = 1.15;
-  tanto.rotation.y = 0.3;
-  tanto.add(cylinder(0.02, 0.023, 0.16, 6, 'leatherDark', [0, 0.1, 0], 'cloth'));
-  tanto.add(cylinder(0.028, 0.028, 0.3, 6, 'steelBlack', [0, -0.14, 0], 'metal'));
-  sash.add(tanto);
-  return sash;
+  const gorget = cylinder(0.105, 0.152, 0.06, 18, style.plateAltKey, [0, 0.29, 0], 'metal', true);
+  chest.add(gorget);
+  if (worn) {
+    [[-0.13, 0.12], [0.14, -0.16]].forEach(([patchX, patchY], patchIndex) => {
+      const patch = box(0.07, 0.05, 0.01, 'rustBrown', [patchX, patchY, 0.174], 'matte');
+      patch.rotation.z = patchIndex === 0 ? -0.3 : 0.25;
+      chest.add(patch);
+    });
+  }
+  return chest;
 }
 
 // The concept armor: dark-steel breastplate, emerald-laced lamellar
@@ -347,18 +306,14 @@ function obiSash(sashKey: PaletteKey, accentKey: PaletteKey): THREE.Group {
 export function createArmorDarksteel(): THREE.Group {
   const armor = new THREE.Group();
   const style: LamellarStyle = {
-    plateKey: 'steel',
+    plateKey: 'steelBlack',
     plateAltKey: 'steelDark',
-    lacingKey: 'emeraldDeep',
+    lacingKey: 'clothBlack',
   };
-  armor.add(breastplate('steelDark', 'steel', 'emerald'));
-  armor.add(sode(-1, style));
-  armor.add(sode(1, style));
-  // Emerald lacquer lamellar skirt (mock) under dark-steel sode.
-  armor.add(
-    lamellarSkirt({ plateKey: 'emerald', plateAltKey: 'emeraldDeep', lacingKey: 'emeraldBright' }),
-  );
-  armor.add(obiSash('emerald', 'emeraldBright'));
+  armor.add(lamellarChest(style));
+  armor.add(sode(-1, style, 1.05));
+  armor.add(sode(1, style, 1.05));
+  armor.add(lamellarSkirt(style));
   return armor;
 }
 
@@ -392,7 +347,6 @@ export function createArmorLeather(): THREE.Group {
   armor.add(sode(1, style, 0.92)); // left shoulder only — scavenged
   armor.add(ball(0.11, 0.07, 0.12, 'leatherDark', [-0.32, 0.22, 0], 'cloth'));
   armor.add(lamellarSkirt(style, 3));
-  armor.add(obiSash('leatherDark', 'cordRed'));
   return armor;
 }
 
@@ -404,11 +358,10 @@ export function createArmorPlate(): THREE.Group {
     plateAltKey: 'steelDark',
     lacingKey: 'cordRed',
   };
-  armor.add(breastplate('steelBlack', 'steelDark', 'goldDull', 1.08));
+  armor.add(lamellarChest(style));
   armor.add(sode(-1, style, 1.18));
   armor.add(sode(1, style, 1.18));
   armor.add(lamellarSkirt(style));
-  armor.add(obiSash('clothDark', 'cordRed'));
   // Spiked shoulder accents.
   [-1, 1].forEach((sideSign) => {
     const shoulderSpike = cylinder(0.001, 0.035, 0.22, 5, 'steelDark', [
@@ -428,25 +381,13 @@ export function createArmorPlate(): THREE.Group {
 export function createArmorRoninWorn(): THREE.Group {
   const armor = new THREE.Group();
   const style: LamellarStyle = {
-    plateKey: 'ironDark',
-    plateAltKey: 'rustBrown',
-    lacingKey: 'clothFaded',
+    plateKey: 'steelBlack',
+    plateAltKey: 'ironDark',
+    lacingKey: 'clothBlack',
   };
-  armor.add(breastplate('ironDark', 'iron', 'leatherDark', 0.92, true));
-  armor.add(sode(-1, style, 0.82));
-  armor.add(sode(1, style, 0.72)); // scavenged, smaller, hangs crooked
-  const crookedSode = armor.children[armor.children.length - 1];
-  crookedSode.rotation.z = 0.09;
-  armor.add(lamellarSkirt({ plateKey: 'ironDark', plateAltKey: 'leatherDark', lacingKey: 'clothFaded' }, 3));
-  armor.add(obiSash('clothFaded', 'leatherDark'));
-  // Frayed cord ends + a torn cloth patch at the waist.
-  [-0.16, 0.19].forEach((cordX, cordIndex) => {
-    const frayedCord = cylinder(0.006, 0.01, 0.22, 4, 'clothFaded', [cordX, -0.42, 0.19], 'cloth');
-    frayedCord.rotation.z = cordIndex === 0 ? 0.22 : -0.3;
-    armor.add(frayedCord);
-  });
-  const waistPatch = box(0.13, 0.16, 0.02, 'clothGrey', [0.17, -0.34, 0.16], 'cloth');
-  waistPatch.rotation.z = -0.12;
-  armor.add(waistPatch);
+  armor.add(lamellarChest(style, true)); // blackened, dull, rust blooms
+  armor.add(sode(-1, style, 0.95));
+  armor.add(sode(1, style, 0.95));
+  armor.add(lamellarSkirt(style, 4));
   return armor;
 }

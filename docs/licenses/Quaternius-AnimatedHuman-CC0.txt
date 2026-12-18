@@ -1,0 +1,11 @@
+Animated Human (low poly) by Quaternius
+Source: https://opengameart.org/content/animated-human-low-poly
+License: CC0 1.0 Universal (public domain)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Retrieved 2026-12-17 as GLB conversion (public/models/quaternius-animated-human.glb,
+761,860 bytes, SHA-256 100930618b72a505a33d802906626dacb00cf2c5189b0d71bc5cba6ac230b22f).
+Original pack: "Animated Human by @Quaternius.zip" on OpenGameArt, CC0.
+Mesh: single skinned mesh, 4,651 vertices, 41 bones (incl. Neck),
+clips: Death, Idle, Jump, Punch, Run, Walk, Working.
+CC0 requires no attribution; crediting Quaternius is welcome.

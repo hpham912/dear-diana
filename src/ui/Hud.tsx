@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ATTRIBUTES, type AttributeId } from '../data/attributes';
-import { itemsForSlot } from '../data/items';
 import { SKILLS } from '../data/skills';
 import type { EngineStateSnapshot } from '../game/engine';
 import type { MinimapState } from '../game/minimap';
 import type { ActId, EquipmentSlot, HeroSkillId } from '../game/types';
 import { Minimap } from './Minimap';
-import { COPY } from './translations';
+import { COPY, uiText } from './translations';
+import { InventoryScreen, OptionsPanel, SaveSlotList } from './Menus';
+import type { GameSettings, SaveSlotId, SaveSlotSummary } from '../game/save';
 
 // Immersive HUD (Hoang feedback): the world carries the screen.
 // Objectives, stats, gear and act switching live in the pause menu;
@@ -36,6 +37,16 @@ interface HudProps {
   onUsePotion: () => void;
   onRespawn: () => void;
   onSetPaused: (paused: boolean) => void;
+  settings: GameSettings;
+  onSettingsChange: (settings: GameSettings) => void;
+  saveSummaries: Partial<Record<SaveSlotId, SaveSlotSummary>>;
+  onSaveToSlot: (slotId: SaveSlotId) => void;
+  onLoadSlot: (slotId: SaveSlotId) => void;
+  onDeleteSave: (slotId: SaveSlotId) => void;
+  onSaveAndMainMenu: () => void;
+  onEquipRolled: (itemUid: string) => void;
+  autosaveNotice: boolean;
+  initialMenuTab?: 'character' | 'inventory' | 'save' | 'options';
 }
 
 const OBJECTIVE_BY_STAGE = {
@@ -52,7 +63,6 @@ const ZONE_BY_STAGE = {
   complete: COPY.zoneComplete,
 } as const;
 
-const SLOT_ORDER: EquipmentSlot[] = ['rightHand', 'leftHand', 'head', 'chest', 'back'];
 const HUD_SKILLS = SKILLS.filter((skill) => skill.id !== 'slash-combo');
 
 export function Hud({
@@ -76,9 +86,21 @@ export function Hud({
   onUsePotion,
   onRespawn,
   onSetPaused,
+  settings,
+  onSettingsChange,
+  saveSummaries,
+  onSaveToSlot,
+  onLoadSlot,
+  onDeleteSave,
+  onSaveAndMainMenu,
+  onEquipRolled,
+  autosaveNotice,
+  initialMenuTab,
 }: HudProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [showMinimap, setShowMinimap] = useState(false);
+  const text = uiText(settings.language);
+  const [menuTab, setMenuTab] = useState<'character' | 'inventory' | 'save' | 'options'>(initialMenuTab ?? 'character');
+  const [menuOpen, setMenuOpen] = useState(Boolean(initialMenuTab));
+  const showMinimap = settings.showMinimap;
   const [controlsAwake, setControlsAwake] = useState(true);
   const [joystickKnob, setJoystickKnob] = useState({ offsetX: 0, offsetY: 0 });
   const joystickPointerId = useRef<number | null>(null);
@@ -204,11 +226,17 @@ export function Hud({
           className="hud-menu-button pointer-events-auto absolute rounded-full border border-stone-500/40 bg-black/45 px-3.5 py-1.5 text-[11px] font-bold tracking-widest text-stone-200 uppercase backdrop-blur-sm transition-opacity duration-700 hover:bg-black/70"
           style={{ opacity: controlsOpacity }}
         >
-          {COPY.menuButton}
+          {text.options === 'Options' ? COPY.menuButton : 'Menu'}
           {(engineState?.unspentPoints ?? 0) > 0 && (
             <span className="absolute -top-1 -right-1 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-400" />
           )}
         </button>
+      )}
+
+      {autosaveNotice && !menuOpen && (
+        <p className="pointer-events-none absolute right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] rounded-full bg-black/60 px-3 py-1 text-[10px] font-black tracking-widest text-emerald-200 uppercase">
+          {text.autosaved}
+        </p>
       )}
 
       {/* Minimap only if the player opted in from the menu. */}
@@ -506,7 +534,7 @@ export function Hud({
           data-hud-control
           className="pointer-events-auto absolute inset-0 overflow-y-auto bg-black/72 backdrop-blur-sm"
         >
-          <div className="hud-menu-panel mx-auto w-full max-w-lg px-5 py-6">
+          <div className="hud-menu-panel mx-auto w-full max-w-3xl px-5 py-6">
             <div className="flex items-center justify-between">
               <h1 className="text-xl font-black tracking-wide text-stone-100">{COPY.gameTitle}</h1>
               <button
@@ -514,10 +542,45 @@ export function Hud({
                 onClick={() => setMenu(false)}
                 className="rounded-full bg-emerald-900 px-4 py-2 text-xs font-black tracking-widest text-emerald-100 uppercase hover:bg-emerald-800"
               >
-                {COPY.resumeButton}
+                {text.resume}
               </button>
             </div>
             <p className="mt-1 text-[11px] text-stone-400">{COPY.controlsHint}</p>
+            <nav className="mt-4 flex flex-wrap gap-1.5" aria-label={COPY.menuTitle}>
+              {(
+                [
+                  ['character', text.character],
+                  ['inventory', text.inventory],
+                  ['save', text.saveGame],
+                  ['options', text.options],
+                ] as const
+              ).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setMenuTab(tab)}
+                  className={`rounded-full px-4 py-2 text-xs font-black tracking-widest uppercase ${
+                    menuTab === tab
+                      ? 'bg-amber-900 text-amber-50'
+                      : 'bg-stone-800/90 text-stone-300 hover:bg-stone-700'
+                  }`}
+                >
+                  {label}
+                  {tab === 'inventory' && engineState && engineState.inventory.length > 0
+                    ? ` (${engineState.inventory.length})`
+                    : ''}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={onSaveAndMainMenu}
+                className="ml-auto rounded-full bg-stone-800/90 px-4 py-2 text-xs font-black tracking-widest text-stone-200 uppercase hover:bg-stone-700"
+              >
+                {text.saveAndMenu}
+              </button>
+            </nav>
+            {menuTab === 'character' && (
+              <>
 
             {engineState && currentAct === 'act1-forest' && (
               <section className="mt-5 rounded-lg border border-amber-800/50 bg-stone-950/70 px-4 py-3">
@@ -608,85 +671,85 @@ export function Hud({
               </section>
             )}
 
-            <section className="mt-4 rounded-lg border border-stone-700/60 bg-stone-950/70 px-4 py-3">
-              <p className="text-[10px] font-bold tracking-[0.3em] text-stone-400 uppercase">
-                {COPY.gearButton}
-              </p>
-              <div className="mt-2 flex flex-col gap-3">
-                {SLOT_ORDER.map((slot) => (
-                  <div key={slot}>
-                    <p className="mb-1 text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-                      {COPY.slotLabels[slot]}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {itemsForSlot(slot).map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          title={item.description}
-                          onClick={() => onEquipItem(item.id)}
-                          className={`rounded px-2.5 py-1.5 text-xs ${
-                            equippedItemIds[slot] === item.id
-                              ? 'bg-amber-800 text-amber-100'
-                              : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
-                          }`}
-                        >
-                          {item.name}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => onUnequipSlot(slot)}
-                        className="rounded bg-stone-900 px-2.5 py-1.5 text-xs text-stone-500 hover:bg-stone-800"
-                      >
-                        {COPY.noneLabel}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <section className="mt-4 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectAct('act1-forest');
-                  setMenu(false);
-                }}
-                className={`rounded px-3 py-2 text-xs font-semibold ${
-                  currentAct === 'act1-forest'
-                    ? 'bg-emerald-900 text-emerald-100'
-                    : 'bg-stone-800/90 text-stone-300'
-                }`}
-              >
-                {COPY.act1Label}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectAct('act2-crypt');
-                  setMenu(false);
-                }}
-                className={`rounded px-3 py-2 text-xs font-semibold ${
-                  currentAct === 'act2-crypt'
-                    ? 'bg-stone-600 text-stone-100'
-                    : 'bg-stone-800/90 text-stone-300'
-                }`}
-              >
-                {COPY.act2Label}
-              </button>
-              <label className="ml-auto flex cursor-pointer items-center gap-2 text-xs text-stone-300">
-                <input
-                  type="checkbox"
-                  checked={showMinimap}
-                  onChange={(event) => setShowMinimap(event.target.checked)}
-                  className="h-4 w-4 accent-emerald-700"
+              </>
+            )}
+            {menuTab === 'inventory' && engineState && (
+              <section className="mt-4">
+                <InventoryScreen
+                  language={settings.language}
+                  engineState={engineState}
+                  onEquipRolled={onEquipRolled}
+                  onUnequip={onUnequipSlot}
+                  onUsePotion={onUsePotion}
                 />
-                {COPY.showMinimapLabel}
-              </label>
-            </section>
-            <p className="mt-1.5 text-right text-[10px] text-stone-500">{COPY.minimapOffHint}</p>
+              </section>
+            )}
+            {menuTab === 'save' && (
+              <section className="mt-4 flex flex-col gap-4">
+                <div>
+                  <p className="mb-2 text-[10px] font-black tracking-[0.3em] text-stone-400 uppercase">
+                    {text.chooseSlotSave}
+                  </p>
+                  <SaveSlotList
+                    language={settings.language}
+                    summaries={saveSummaries}
+                    mode="save"
+                    onPick={onSaveToSlot}
+                    onDelete={onDeleteSave}
+                  />
+                </div>
+                <div>
+                  <p className="mb-2 text-[10px] font-black tracking-[0.3em] text-stone-400 uppercase">
+                    {text.chooseSlotLoad}
+                  </p>
+                  <SaveSlotList
+                    language={settings.language}
+                    summaries={saveSummaries}
+                    mode="load"
+                    onPick={(slotId) => {
+                      onLoadSlot(slotId);
+                      setMenu(false);
+                    }}
+                    onDelete={onDeleteSave}
+                  />
+                </div>
+              </section>
+            )}
+            {menuTab === 'options' && (
+              <section className="mt-4 rounded-lg border border-stone-700/60 bg-stone-950/70 px-4 py-3">
+                <OptionsPanel settings={settings} onSettingsChange={onSettingsChange} />
+                <div className="mt-4 flex flex-wrap gap-2 border-t border-stone-800 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectAct('act1-forest');
+                      setMenu(false);
+                    }}
+                    className={`rounded px-3 py-2 text-xs font-semibold ${
+                      currentAct === 'act1-forest'
+                        ? 'bg-emerald-900 text-emerald-100'
+                        : 'bg-stone-800/90 text-stone-300'
+                    }`}
+                  >
+                    {COPY.act1Label}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectAct('act2-crypt');
+                      setMenu(false);
+                    }}
+                    className={`rounded px-3 py-2 text-xs font-semibold ${
+                      currentAct === 'act2-crypt'
+                        ? 'bg-stone-600 text-stone-100'
+                        : 'bg-stone-800/90 text-stone-300'
+                    }`}
+                  >
+                    {COPY.act2Label}
+                  </button>
+                </div>
+              </section>
+            )}
           </div>
         </div>
       )}

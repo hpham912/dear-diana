@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { EngineStateSnapshot } from '../game/engine';
 import { COPY } from './translations';
 
@@ -8,10 +7,20 @@ import { COPY } from './translations';
 interface IntroOverlayProps {
   intro: NonNullable<EngineStateSnapshot['intro']>;
   onSkip: () => void;
+  language: 'en' | 'vi';
+  narrationEnabled: boolean;
+  subtitlesEnabled: boolean;
+  onLanguageChange: (language: 'en' | 'vi') => void;
 }
 
-export function IntroOverlay({ intro, onSkip }: IntroOverlayProps) {
-  const [language, setLanguage] = useState<'en' | 'vi'>('vi');
+export function IntroOverlay({
+  intro,
+  onSkip,
+  language,
+  narrationEnabled,
+  subtitlesEnabled,
+  onLanguageChange,
+}: IntroOverlayProps) {
   const sceneCopy = COPY.introScenes[intro.sceneIndex] ?? COPY.introScenes[0];
 
   return (
@@ -37,18 +46,20 @@ export function IntroOverlay({ intro, onSkip }: IntroOverlayProps) {
         </div>
       )}
 
-      {/* Narration subtitle. */}
+      {/* Narration subtitle (Options: narration + subtitles toggles). */}
+      {narrationEnabled && subtitlesEnabled && (
       <div className="absolute inset-x-0 bottom-[9vh] flex justify-center px-6">
         <p className="max-w-2xl rounded-md bg-black/55 px-4 py-2.5 text-center text-[15px] leading-relaxed font-medium text-amber-50 italic backdrop-blur-[2px] md:text-base">
           {language === 'vi' ? sceneCopy.vi : sceneCopy.en}
         </p>
       </div>
+      )}
 
       {/* Language toggle + Skip (top corners, inside safe areas). */}
       <div className="pointer-events-auto absolute top-[8.5vh] right-[max(1rem,env(safe-area-inset-right))] flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setLanguage(language === 'vi' ? 'en' : 'vi')}
+          onClick={() => onLanguageChange(language === 'vi' ? 'en' : 'vi')}
           className="rounded-full border border-stone-500/50 bg-black/55 px-3 py-1.5 text-[11px] font-bold tracking-widest text-stone-100 backdrop-blur-sm"
         >
           {language === 'vi' ? 'EN' : 'Tiếng Việt'}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ball, box, cone, cylinder, taperedBox, torus } from '../helpers';
+import { ball, box, cone, contactShadow, cylinder, taperedBox, torus } from '../helpers';
 import { emissiveMaterial } from '../materials';
 
 // Boss models live in the library like every other character.
@@ -9,6 +9,7 @@ import { emissiveMaterial } from '../materials';
 
 export function createElderroot(): THREE.Group {
   const elderroot = new THREE.Group();
+  elderroot.add(contactShadow(1.5, 0.45));
 
   // Massive tapered trunk with a swollen root base.
   const trunk = cylinder(0.55, 0.95, 2.6, 8, 'leatherDark', [0, 1.5, 0], 'cloth');

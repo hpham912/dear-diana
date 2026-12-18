@@ -2,6 +2,16 @@ import type * as THREE from 'three';
 import { createArmorDarksteel, createArmorLeather, createArmorPlate, createArmorRoninWorn } from './armors';
 import { createCapeTattered } from './capes';
 import { createHelmetCap, createHelmetHorned } from './helmets';
+import {
+  createBootsGreaves,
+  createBootsWrappedWorn,
+  createGlovesKote,
+  createGlovesWrapsWorn,
+  createHatKasa,
+  createPantsHakama,
+  createPantsHakamaWorn,
+  createPantsLamellar,
+} from './pieces';
 import { createShieldBattered, createShieldRound, createShieldTower, createShieldWood } from './shields';
 import {
   createArmorGrovewarden,
@@ -43,6 +53,14 @@ export const EQUIPMENT_MODELS: Record<string, EquipmentModelFactory> = {
   'armor-leather': createArmorLeather,
   'armor-plate': createArmorPlate,
   'cape-tattered': createCapeTattered,
+  'hat-kasa': createHatKasa,
+  'pants-hakama-worn': createPantsHakamaWorn,
+  'pants-hakama': createPantsHakama,
+  'pants-lamellar': createPantsLamellar,
+  'boots-wrapped-worn': createBootsWrappedWorn,
+  'boots-greaves': createBootsGreaves,
+  'gloves-wraps-worn': createGlovesWrapsWorn,
+  'gloves-kote': createGlovesKote,
   // Legendaries (data/loot.ts)
   'katana-rootfang': createKatanaRootfang,
   'sword-lantern-oath': createSwordLanternOath,

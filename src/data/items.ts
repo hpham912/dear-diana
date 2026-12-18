@@ -25,6 +25,9 @@ export const STARTING_GEAR: Partial<Record<EquipmentSlot, string>> = {
   rightHand: 'katana-plain',
   leftHand: 'shield-battered',
   chest: 'armor-ronin-worn',
+  legs: 'pants-hakama-worn',
+  boots: 'boots-wrapped-worn',
+  gloves: 'gloves-wraps-worn',
   back: 'cape-tattered',
 };
 
@@ -170,6 +173,74 @@ export const ITEMS: ItemDefinition[] = [
     modelKey: 'cape-tattered',
     stats: { defense: 1 },
     description: 'Dark cloth, faded lining, torn by the road home.',
+  },
+  // Hat (head slot, cloth alternative to helmets)
+  {
+    id: 'hat-kasa',
+    name: 'Straw Kasa',
+    slot: 'head',
+    modelKey: 'hat-kasa',
+    stats: { defense: 1 },
+    description: 'A wandering ronin\'s hat. Rain, sun, and prying eyes kept off.',
+  },
+  // Pants (legs)
+  {
+    id: 'pants-hakama-worn',
+    name: 'Worn Hakama',
+    slot: 'legs',
+    modelKey: 'pants-hakama-worn',
+    stats: { defense: 1 },
+    description: 'Baggy, patched, road-worn.',
+  },
+  {
+    id: 'pants-hakama',
+    name: 'Charcoal Hakama',
+    slot: 'legs',
+    modelKey: 'pants-hakama',
+    stats: { defense: 3 },
+    description: 'Clean charcoal cloth, gathered at the shin.',
+  },
+  {
+    id: 'pants-lamellar',
+    name: 'Lamellar Haidate',
+    slot: 'legs',
+    modelKey: 'pants-lamellar',
+    stats: { defense: 6 },
+    description: 'Blackened thigh guards over hakama cloth.',
+  },
+  // Boots (boots)
+  {
+    id: 'boots-wrapped-worn',
+    name: 'Wrapped Boots',
+    slot: 'boots',
+    modelKey: 'boots-wrapped-worn',
+    stats: { defense: 1 },
+    description: 'Dull shin plate, leather wraps, tired soles.',
+  },
+  {
+    id: 'boots-greaves',
+    name: 'Blacksteel Greaves',
+    slot: 'boots',
+    modelKey: 'boots-greaves',
+    stats: { defense: 5 },
+    description: 'Shaped shin plates and knee cops, blackened steel.',
+  },
+  // Gloves (gloves)
+  {
+    id: 'gloves-wraps-worn',
+    name: 'Cloth Hand Wraps',
+    slot: 'gloves',
+    modelKey: 'gloves-wraps-worn',
+    stats: { defense: 1 },
+    description: 'Faded wraps and a leather forearm guard.',
+  },
+  {
+    id: 'gloves-kote',
+    name: 'Lamellar Kote',
+    slot: 'gloves',
+    modelKey: 'gloves-kote',
+    stats: { defense: 4 },
+    description: 'Steel-banded forearm guards, samurai kote.',
   },
   // Legendaries — fixed items with special effects (see data/loot.ts).
   // They equip through the same attach-point flow as everything else.

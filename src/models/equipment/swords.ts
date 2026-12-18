@@ -1,9 +1,99 @@
 import * as THREE from 'three';
-import { box, cylinder, groupAt, spike, taperedBox, torus } from '../helpers';
+import { box, cylinder, plate, torus } from '../helpers';
 import { emissiveMaterial, type PaletteKey } from '../materials';
 
 // Weapons: origin at the grip, blade points +Y (see hero.ts conventions).
-// Katana blades curve: built from short segments along a shallow arc.
+// Katana blade is ONE smooth extruded profile (no stepped segments —
+// those read as a serrated saw edge). Local +X is the cutting edge:
+// the centerline bends toward the spine (-X), so the edge is the
+// CONVEX outer curve and the spine the concave inner curve (sori),
+// and the kissaki tip sweeps up from the edge toward the spine line.
+
+const KATANA_BASE_Y = 0.26;
+const KATANA_LENGTH = 1.04;
+
+function katanaCenterX(progress: number): number {
+  return -0.08 * Math.pow(progress, 1.65);
+}
+
+function katanaWidth(progress: number): number {
+  return 0.056 * (1 - progress * 0.34);
+}
+
+function katanaPoint(progress: number, sideOffset: number): [number, number] {
+  return [
+    katanaCenterX(progress) + sideOffset,
+    KATANA_BASE_Y + KATANA_LENGTH * progress,
+  ];
+}
+
+// Smooth katana silhouette: spine up, kissaki tip, edge back down.
+function katanaBladeProfile(): Array<[number, number]> {
+  const sampleCount = 28;
+  const bodyEnd = 0.88;
+  const points: Array<[number, number]> = [];
+  for (let sampleIndex = 0; sampleIndex <= sampleCount; sampleIndex += 1) {
+    const progress = (sampleIndex / sampleCount) * bodyEnd;
+    points.push(katanaPoint(progress, -katanaWidth(progress) / 2));
+  }
+  // Kissaki: point sits just off the spine line; the edge sweeps
+  // up to it in one long curve.
+  points.push([katanaCenterX(1) + 0.006, KATANA_BASE_Y + KATANA_LENGTH]);
+  for (let sampleIndex = sampleCount; sampleIndex >= 0; sampleIndex -= 1) {
+    const progress = (sampleIndex / sampleCount) * bodyEnd;
+    points.push(katanaPoint(progress, katanaWidth(progress) / 2));
+  }
+  return points;
+}
+
+// Bright band hugging the convex cutting edge, following the same
+// smooth curve — never protruding past it.
+function katanaEdgeProfile(): Array<[number, number]> {
+  const sampleCount = 28;
+  const bodyEnd = 0.88;
+  const points: Array<[number, number]> = [];
+  for (let sampleIndex = 0; sampleIndex <= sampleCount; sampleIndex += 1) {
+    const progress = (sampleIndex / sampleCount) * bodyEnd;
+    points.push(katanaPoint(progress, katanaWidth(progress) / 2));
+  }
+  points.push([katanaCenterX(1) + 0.006, KATANA_BASE_Y + KATANA_LENGTH]);
+  for (let sampleIndex = sampleCount; sampleIndex >= 0; sampleIndex -= 1) {
+    const progress = (sampleIndex / sampleCount) * bodyEnd;
+    points.push(katanaPoint(progress, katanaWidth(progress) / 2 - 0.012));
+  }
+  return points;
+}
+
+// Center fuller band (ember variants), following the curve.
+function katanaFullerProfile(): Array<[number, number]> {
+  const sampleCount = 20;
+  const points: Array<[number, number]> = [];
+  for (let sampleIndex = 0; sampleIndex <= sampleCount; sampleIndex += 1) {
+    const progress = 0.04 + (sampleIndex / sampleCount) * 0.76;
+    points.push(katanaPoint(progress, 0.003));
+  }
+  for (let sampleIndex = sampleCount; sampleIndex >= 0; sampleIndex -= 1) {
+    const progress = 0.04 + (sampleIndex / sampleCount) * 0.76;
+    points.push(katanaPoint(progress, -0.009));
+  }
+  return points;
+}
+
+// Straight European blade silhouette with a clean centered point.
+function straightBladeProfile(
+  baseY: number,
+  length: number,
+  baseWidth: number,
+  tipWidth: number,
+): Array<[number, number]> {
+  return [
+    [-baseWidth / 2, baseY],
+    [-tipWidth / 2, baseY + length * 0.86],
+    [0, baseY + length],
+    [tipWidth / 2, baseY + length * 0.86],
+    [baseWidth / 2, baseY],
+  ];
+}
 
 interface KatanaStyle {
   bladeKey: PaletteKey;
@@ -37,62 +127,38 @@ function createKatana(style: KatanaStyle): THREE.Group {
   katana.add(tsubaRim);
   katana.add(cylinder(0.03, 0.034, 0.05, 7, 'goldDull', [0, 0.235, 0], 'metal')); // collar
 
-  // Curved blade: segments along an arc, tapering to the point.
-  const segmentCount = 7;
-  const bladeLength = 0.92;
-  let segmentX = 0;
-  let segmentY = 0.26;
-  let segmentAngle = 0;
-  for (let segmentIndex = 0; segmentIndex < segmentCount; segmentIndex += 1) {
-    const progress = segmentIndex / segmentCount;
-    const segmentLength = bladeLength / segmentCount;
-    const bladeWidth = 0.052 * (1 - progress * 0.45);
-    const segment = groupAt([segmentX, segmentY, 0]);
-    segment.rotation.z = segmentAngle;
-    const blade = taperedBox(
-      bladeWidth * 0.92,
-      bladeWidth,
-      0.016,
-      0.019,
-      segmentLength + 0.012,
-      style.bladeKey,
-      [0, segmentLength / 2, 0],
-      'polished',
+  // One smooth extruded blade + edge band (see profile notes above).
+  katana.add(plate(katanaBladeProfile(), 0.017, style.bladeKey, [0, 0, 0], 'polished'));
+  katana.add(plate(katanaEdgeProfile(), 0.021, style.edgeKey, [0, 0, 0], 'polished'));
+  if (style.emberFuller) {
+    const fuller = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(
+        (() => {
+          const shape = new THREE.Shape();
+          katanaFullerProfile().forEach(([pointX, pointY], pointIndex) => {
+            if (pointIndex === 0) shape.moveTo(pointX, pointY);
+            else shape.lineTo(pointX, pointY);
+          });
+          shape.closePath();
+          return shape;
+        })(),
+        { depth: 0.022, bevelEnabled: false },
+      ),
+      emissiveMaterial('emberGlow', 2.2),
     );
-    segment.add(blade);
-    // Bright cutting edge along the front (+X side of the curve).
-    segment.add(
-      box(0.012, segmentLength + 0.01, 0.02, style.edgeKey, [
-        bladeWidth / 2 - 0.004,
-        segmentLength / 2,
-        0,
-      ], 'polished'),
-    );
-    if (style.emberFuller) {
-      const fuller = new THREE.Mesh(
-        new THREE.BoxGeometry(0.014, segmentLength + 0.01, 0.024),
-        emissiveMaterial('emberGlow', 2.2),
-      );
-      fuller.position.set(-0.006, segmentLength / 2, 0);
-      segment.add(fuller);
-    }
-    if (style.chipped && (segmentIndex === 2 || segmentIndex === 5)) {
-      // Dark notch bites on the edge.
-      segment.add(
-        box(0.02, 0.035, 0.026, 'steelBlack', [bladeWidth / 2, segmentLength * 0.6, 0], 'metal'),
-      );
-    }
-    katana.add(segment);
-    // Advance along the arc (curve bends toward -X, edge stays +X).
-    segmentAngle += 0.055;
-    segmentX -= Math.sin(segmentAngle) * segmentLength;
-    segmentY += Math.cos(segmentAngle) * segmentLength;
+    fuller.geometry.translate(0, 0, -0.011);
+    fuller.castShadow = true;
+    katana.add(fuller);
   }
-  // Kissaki point.
-  const tip = spike(0.032, 0.14, style.edgeKey, [segmentX - 0.02, segmentY + 0.05, 0], 'polished');
-  tip.rotation.z = segmentAngle + 0.12;
-  tip.scale.x = 0.55;
-  katana.add(tip);
+  if (style.chipped) {
+    // Two subtle dark marks flush on the edge band — worn, not serrated.
+    [0.38, 0.68].forEach((progress) => {
+      const [edgeX, edgeY] = katanaPoint(progress, katanaWidth(progress) / 2 - 0.007);
+      const mark = box(0.014, 0.03, 0.023, 'steelBlack', [edgeX, edgeY, 0], 'metal');
+      mark.rotation.z = 0.09;
+      katana.add(mark);
+    });
+  }
   return katana;
 }
 
@@ -100,12 +166,12 @@ function createKatana(style: KatanaStyle): THREE.Group {
 // chipped edge, faded cloth wrap, no tassel, no gold.
 export function createKatanaPlain(): THREE.Group {
   return createKatana({
-    bladeKey: 'iron',
-    edgeKey: 'ironLight',
-    wrapKey: 'clothFaded',
-    accentKey: 'leatherDark',
+    bladeKey: 'steelLight',
+    edgeKey: 'silver',
+    wrapKey: 'leatherDark',
+    accentKey: 'cordRed',
     emberFuller: false,
-    chipped: true,
+    chipped: false,
   });
 }
 
@@ -135,8 +201,7 @@ export function createSwordRusty(): THREE.Group {
   const sword = new THREE.Group();
   sword.add(cylinder(0.026, 0.03, 0.2, 7, 'leatherDark', [0, 0.02, 0], 'cloth'));
   sword.add(box(0.2, 0.035, 0.06, 'ironDark', [0, 0.14, 0], 'metal'));
-  sword.add(taperedBox(0.055, 0.08, 0.018, 0.024, 0.66, 'iron', [0, 0.49, 0], 'metal'));
-  sword.add(spike(0.045, 0.16, 'iron', [0, 0.89, 0], 'metal'));
+  sword.add(plate(straightBladeProfile(0.16, 0.82, 0.08, 0.052), 0.022, 'iron', [0, 0, 0], 'metal'));
   return sword;
 }
 
@@ -144,12 +209,11 @@ export function createSwordKnight(): THREE.Group {
   const sword = new THREE.Group();
   sword.add(cylinder(0.027, 0.031, 0.22, 7, 'leatherBrown', [0, 0.02, 0], 'cloth'));
   sword.add(cylinder(0.04, 0.04, 0.05, 8, 'goldDull', [0, -0.11, 0], 'metal'));
-  const guard = taperedBox(0.05, 0.05, 0.07, 0.07, 0.28, 'goldDull', [0, 0.15, 0], 'metal');
-  guard.rotation.z = Math.PI / 2;
-  sword.add(guard);
-  sword.add(taperedBox(0.06, 0.09, 0.02, 0.026, 0.82, 'steelLight', [0, 0.58, 0], 'polished'));
+  sword.add(box(0.28, 0.05, 0.07, 'goldDull', [0, 0.15, 0], 'metal'));
+  sword.add(
+    plate(straightBladeProfile(0.17, 1.0, 0.09, 0.058), 0.024, 'steelLight', [0, 0, 0], 'polished'),
+  );
   sword.add(box(0.02, 0.78, 0.03, 'steel', [0, 0.58, 0], 'metal')); // fuller
-  sword.add(spike(0.05, 0.2, 'steelLight', [0, 1.08, 0], 'polished'));
   return sword;
 }
 

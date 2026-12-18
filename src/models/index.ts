@@ -4,6 +4,7 @@ export { PALETTE, material, emissiveMaterial, type PaletteKey } from './material
 export { ball, box, cone, cylinder, limb, plate, spike, taperedBox, torus, groupAt } from './helpers';
 
 export { createHero, type HeroRig } from './characters/hero';
+export { createCc0HeroRig } from './characters/cc0-base';
 
 export {
   createKatanaPlain,

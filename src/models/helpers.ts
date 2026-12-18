@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { material, type MaterialFinish, type PaletteKey } from './materials';
+import { material, smoothMaterial, type MaterialFinish, type PaletteKey } from './materials';
 
 // Small shared builders so every model file reads the same way.
 // Low segment counts everywhere — performance light is a house rule.
@@ -111,12 +111,13 @@ export function ball(
   paletteKey: PaletteKey,
   position: [number, number, number] = [0, 0, 0],
   finish: MaterialFinish = 'matte',
-  widthSegments = 9,
-  heightSegments = 7,
+  widthSegments = 14,
+  heightSegments = 10,
+  smooth = false,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(1, widthSegments, heightSegments),
-    material(paletteKey, finish),
+    smooth ? smoothMaterial(paletteKey, finish) : material(paletteKey, finish),
   );
   mesh.scale.set(radiusX, radiusY, radiusZ);
   mesh.position.set(position[0], position[1], position[2]);
@@ -149,10 +150,11 @@ export function cylinder(
   paletteKey: PaletteKey,
   position: [number, number, number] = [0, 0, 0],
   finish: MaterialFinish = 'matte',
+  smooth = false,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments),
-    material(paletteKey, finish),
+    smooth ? smoothMaterial(paletteKey, finish) : material(paletteKey, finish),
   );
   mesh.position.set(position[0], position[1], position[2]);
   mesh.castShadow = true;
@@ -167,10 +169,11 @@ export function torus(
   position: [number, number, number] = [0, 0, 0],
   finish: MaterialFinish = 'matte',
   arc = Math.PI * 2,
+  smooth = false,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(
-    new THREE.TorusGeometry(radius, tube, 5, 14, arc),
-    material(paletteKey, finish),
+    new THREE.TorusGeometry(radius, tube, smooth ? 12 : 8, smooth ? 32 : 22, arc),
+    smooth ? smoothMaterial(paletteKey, finish) : material(paletteKey, finish),
   );
   mesh.position.set(position[0], position[1], position[2]);
   mesh.castShadow = true;
@@ -212,6 +215,7 @@ export function limb(
   position: [number, number, number] = [0, 0, 0],
   finish: MaterialFinish = 'cloth',
   bulge = 0.18,
+  smooth = false,
 ): THREE.Mesh {
   const halfLength = length / 2;
   const profile: THREE.Vector2[] = [
@@ -227,10 +231,48 @@ export function limb(
     new THREE.Vector2(radiusBottom * 0.78, -halfLength),
     new THREE.Vector2(0.001, -halfLength),
   ];
-  const geometry = new THREE.LatheGeometry(profile, 11);
-  const mesh = new THREE.Mesh(geometry, material(paletteKey, finish));
+  const geometry = new THREE.LatheGeometry(profile, smooth ? 24 : 16);
+  const mesh = new THREE.Mesh(
+    geometry,
+    smooth ? smoothMaterial(paletteKey, finish) : material(paletteKey, finish),
+  );
   mesh.scale.z = 0.88;
   mesh.position.set(position[0], position[1], position[2]);
   mesh.castShadow = true;
   return mesh;
+}
+
+// Soft contact shadow blob: grounds characters even where the directional
+// shadow is soft/faint. Shared radial-gradient texture, one draw per actor.
+let sharedContactTexture: THREE.Texture | null = null;
+export function contactShadow(radiusMeters: number, opacity = 0.42): THREE.Mesh {
+  if (!sharedContactTexture) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const context = canvas.getContext('2d');
+    if (context) {
+      const gradient = context.createRadialGradient(64, 64, 4, 64, 64, 64);
+      gradient.addColorStop(0, 'rgba(0,0,0,0.85)');
+      gradient.addColorStop(0.55, 'rgba(0,0,0,0.45)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, 128, 128);
+    }
+    sharedContactTexture = new THREE.CanvasTexture(canvas);
+  }
+  const blob = new THREE.Mesh(
+    new THREE.PlaneGeometry(radiusMeters * 2, radiusMeters * 2),
+    new THREE.MeshBasicMaterial({
+      map: sharedContactTexture,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    }),
+  );
+  blob.rotation.x = -Math.PI / 2;
+  blob.position.y = 0.02;
+  blob.renderOrder = 1;
+  blob.name = 'contact-shadow';
+  return blob;
 }

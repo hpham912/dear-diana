@@ -471,7 +471,8 @@ export function updateAgent(
   // Knockback decay applies in every state.
   agent.x += agent.knockbackVelocityX * deltaSeconds;
   agent.z += agent.knockbackVelocityZ * deltaSeconds;
-  const knockbackDecay = Math.pow(0.0018, deltaSeconds);
+  // Gentler decay: hits visibly launch enemies (~0.26s of travel).
+  const knockbackDecay = Math.pow(0.015, deltaSeconds);
   agent.knockbackVelocityX *= knockbackDecay;
   agent.knockbackVelocityZ *= knockbackDecay;
 

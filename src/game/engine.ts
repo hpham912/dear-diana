@@ -104,15 +104,16 @@ import {
 } from './minimap';
 import type { RouteProgress } from '../data/zones';
 import {
+  createCc0HeroRig,
   createDestructible,
   createEquipmentModel,
-  createHero,
   updateDestructibleShards,
   type DestructibleKind,
   type DestructibleProp,
   type HeroRig,
 } from '../models';
-import type { ActId, ActSceneConfig, EquipmentSlot, HeroSkillId } from './types';
+import { EQUIPMENT_SLOTS, type ActId, type ActSceneConfig, type EquipmentSlot, type HeroSkillId } from './types';
+import type { QualityLevel, SaveStateData } from './save';
 
 // Minimal but real engine: isometric follow camera, keyboard movement,
 // procedural hero animation, equipment swaps by item id, act switching.
@@ -160,6 +161,11 @@ export interface EngineStateSnapshot {
   gold: number;
   potions: number;
   inventoryCount: number;
+  inventory: RolledItem[];
+  equippedRolledItems: Partial<Record<EquipmentSlot, RolledItem>>;
+  equippedBaseItemIds: Partial<Record<EquipmentSlot, string>>;
+  actId: ActId;
+  zoneId: string;
   derivedStats: DerivedStats;
   defeatedBossIds: string[];
   lastDropSummary: string | null;
@@ -285,15 +291,29 @@ export interface GameEngine {
   startIntro(startScene?: number): void;
   skipIntro(): void;
   setAudioSettings(settings: Partial<AudioSettings>): void;
+  setQuality(quality: QualityLevel): void;
+  // Save system (game/save.ts): export/import the whole run.
+  exportSaveState(): SaveStateData;
+  importSaveState(state: SaveStateData): void;
+  newGame(withIntro: boolean): void;
   toggleMute(): boolean;
   dispose(): void;
 }
 
-export function createGameEngine(container: HTMLElement, callbacks: GameEngineCallbacks = {}): GameEngine {
+export interface GameEngineOptions {
+  // Main menu owns the first screen: no auto-intro, world paused behind it.
+  startInMenu?: boolean;
+}
+
+export function createGameEngine(
+  container: HTMLElement,
+  callbacks: GameEngineCallbacks = {},
+  options: GameEngineOptions = {},
+): GameEngine {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.14;
   container.appendChild(renderer.domElement);
@@ -324,23 +344,29 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   const moonlight = new THREE.DirectionalLight(0xaec6e8, 2.9);
   moonlight.position.set(7, 15, 8);
   moonlight.castShadow = true;
-  moonlight.shadow.mapSize.set(1024, 1024);
-  // Wider shadow frustum to cover the pulled-back landscape view.
-  moonlight.shadow.camera.left = -24;
-  moonlight.shadow.camera.right = 24;
-  moonlight.shadow.camera.top = 24;
-  moonlight.shadow.camera.bottom = -24;
+  // Performance-capped soft shadows: one 2048 map, frustum tight around
+  // the hero-following view so shadows stay readable, not washed out.
+  moonlight.shadow.mapSize.set(2048, 2048);
+  moonlight.shadow.camera.left = -16;
+  moonlight.shadow.camera.right = 16;
+  moonlight.shadow.camera.top = 16;
+  moonlight.shadow.camera.bottom = -16;
+  moonlight.shadow.camera.near = 2;
+  moonlight.shadow.camera.far = 55;
+  moonlight.shadow.bias = -0.0004;
+  moonlight.shadow.normalBias = 0.03;
+  moonlight.shadow.radius = 3;
   scene.add(moonlight);
   scene.add(moonlight.target);
 
   // Warm torch glow that travels with the hero, offset to his side so
   // it accents the steel instead of tinting it copper.
-  const heroLight = new THREE.PointLight(0xff9a3c, 9, 10, 1.9);
+  const heroLight = new THREE.PointLight(0xffb066, 13, 11, 1.9);
   scene.add(heroLight);
 
   // Pale moonlight rim from behind-left: separates the dark silhouette
   // from the fog. (Green light = corruption only, never ambient.)
-  const rimLight = new THREE.DirectionalLight(0x7d99a8, 1.15);
+  const rimLight = new THREE.DirectionalLight(0xb9d2e2, 1.85);
   rimLight.position.set(-9, 7, -10);
   scene.add(rimLight);
   scene.add(rimLight.target);
@@ -357,7 +383,8 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   const worldGroup = new THREE.Group();
   scene.add(worldGroup);
 
-  const hero: HeroRig = createHero();
+  // CC0 human base Renjiro (Hoang approved body + outfit match).
+  const hero: HeroRig = createCc0HeroRig();
   scene.add(hero.group);
 
   // --- Progression / loot state ---
@@ -399,7 +426,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   let attackPressStartedAt: number | null = null;
   let chargeFraction = 0;
   let heavyRecoveryUntil = 0;
-  let paused = false;
+  let paused = options.startInMenu === true;
   // Defense state (game/defense.ts): dodge/block/deflect/posture.
   const defense = createDefenseState();
   let stamina: number = DEFENSE.staminaMax;
@@ -483,7 +510,8 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     return nearest;
   }
 
-  function applyJuice(kind: JuiceKind): void {
+  function applyJuice(kind: JuiceKind, intensity = 1): void {
+    const scale = Math.min(2.2, 0.75 + intensity * 0.35);
     // Impact audio rides the same juice events as hit-stop/shake.
     // Hero blade into monster flesh = slash/tear, never metal.
     // Ground slam is earth/stone thump even when it misses the hero.
@@ -498,27 +526,27 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     if (kind === 'perilous-warning') audio.play('perilous-warning');
     switch (kind) {
       case 'hit':
-        hitStopSeconds = Math.max(hitStopSeconds, 0.035);
-        shakeMagnitude = Math.max(shakeMagnitude, 0.05);
+        hitStopSeconds = Math.max(hitStopSeconds, 0.05 * scale);
+        shakeMagnitude = Math.max(shakeMagnitude, 0.075 * scale);
         break;
       case 'heavy-hit':
-        hitStopSeconds = Math.max(hitStopSeconds, 0.09);
-        shakeMagnitude = Math.max(shakeMagnitude, 0.16);
+        hitStopSeconds = Math.max(hitStopSeconds, 0.115 * scale);
+        shakeMagnitude = Math.max(shakeMagnitude, 0.21 * scale);
         break;
       case 'ground-slam':
         shakeMagnitude = Math.max(shakeMagnitude, 0.14);
         break;
       case 'kill':
-        hitStopSeconds = Math.max(hitStopSeconds, 0.07);
-        shakeMagnitude = Math.max(shakeMagnitude, 0.1);
+        hitStopSeconds = Math.max(hitStopSeconds, 0.095);
+        shakeMagnitude = Math.max(shakeMagnitude, 0.15);
         break;
       case 'stagger':
-        hitStopSeconds = Math.max(hitStopSeconds, 0.06);
-        shakeMagnitude = Math.max(shakeMagnitude, 0.08);
+        hitStopSeconds = Math.max(hitStopSeconds, 0.085);
+        shakeMagnitude = Math.max(shakeMagnitude, 0.12);
         break;
       case 'guard-break':
-        hitStopSeconds = Math.max(hitStopSeconds, 0.11);
-        shakeMagnitude = Math.max(shakeMagnitude, 0.2);
+        hitStopSeconds = Math.max(hitStopSeconds, 0.14);
+        shakeMagnitude = Math.max(shakeMagnitude, 0.27);
         lastCombatEvent = 'Guard broken!';
         break;
       case 'hero-hurt':
@@ -908,6 +936,13 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       gold,
       potions,
       inventoryCount: inventory.length,
+      inventory: [...inventory],
+      equippedRolledItems: Object.fromEntries(equippedRolledItems),
+      equippedBaseItemIds: Object.fromEntries(
+        [...equippedBaseItems.entries()].map(([slot, item]) => [slot, item.id]),
+      ),
+      actId: currentAct?.id ?? 'act1-forest',
+      zoneId: currentZoneId,
       derivedStats: getDerivedStats(),
       defeatedBossIds: [...routeProgress.defeatedBossIds],
       lastDropSummary,
@@ -1064,7 +1099,10 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
         : Number.POSITIVE_INFINITY;
       if (gold < helmetPrice) {
         lastCombatEvent = COPY.notEnoughGoldLabel;
-      } else if (equipItem('helmet-cap')) {
+      } else if (itemById('helmet-cap')) {
+        const helmet = rolledFromBaseItem(itemById('helmet-cap') as ItemDefinition);
+        inventory.push(helmet);
+        equipRolledItem(helmet.uid);
         gold -= helmetPrice;
         audio.play('loot-magic');
         lastCombatEvent = `${COPY.equippedLabel}: ${itemById('helmet-cap')?.name ?? ''}`;
@@ -1344,6 +1382,10 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       return false;
     }
     hero.equip(item.slot, model);
+    const previousRolled = equippedRolledItems.get(item.slot);
+    if (previousRolled && !inventory.some((bagItem) => bagItem.uid === previousRolled.uid)) {
+      inventory.push(previousRolled);
+    }
     equippedBaseItems.set(item.slot, item);
     equippedRolledItems.delete(item.slot);
     notifyStateChange();
@@ -1351,10 +1393,34 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   }
 
   function unequipSlot(slot: EquipmentSlot): void {
+    const rolled = equippedRolledItems.get(slot);
+    const base = equippedBaseItems.get(slot);
+    if (rolled && !inventory.some((bagItem) => bagItem.uid === rolled.uid)) {
+      inventory.push(rolled);
+    } else if (!rolled && base) {
+      inventory.push(rolledFromBaseItem(base));
+    }
     hero.equip(slot, null);
     equippedRolledItems.delete(slot);
     equippedBaseItems.delete(slot);
     notifyStateChange();
+  }
+
+  let nextBagUid = 1;
+  function rolledFromBaseItem(base: ItemDefinition): RolledItem {
+    return {
+      uid: `bag-${base.id}-${nextBagUid++}`,
+      baseItemId: base.id,
+      name: base.name,
+      rarity: 'common',
+      itemLevel: 1,
+      slot: base.slot,
+      modelKey: base.modelKey,
+      damage: base.stats.damage ?? 0,
+      defense: base.stats.defense ?? 0,
+      blockChance: base.stats.blockChance ?? 0,
+      affixes: [],
+    };
   }
 
   function equipRolledItem(itemUid: string): boolean {
@@ -1366,8 +1432,15 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     if (!model) {
       return false;
     }
+    const previousRolled = equippedRolledItems.get(rolledItem.slot);
+    const previousBase = equippedBaseItems.get(rolledItem.slot);
+    const bagIndex = inventory.findIndex((bagItem) => bagItem.uid === itemUid);
+    if (bagIndex >= 0) inventory.splice(bagIndex, 1);
+    if (previousRolled && previousRolled.uid !== itemUid) inventory.push(previousRolled);
+    else if (!previousRolled && previousBase) inventory.push(rolledFromBaseItem(previousBase));
     hero.equip(rolledItem.slot, model);
     equippedRolledItems.set(rolledItem.slot, rolledItem);
+    equippedBaseItems.delete(rolledItem.slot);
     notifyStateChange();
     return true;
   }
@@ -1572,6 +1645,13 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
 
   const skillReadyAtSeconds = new Map<HeroSkillId, number>();
   let engineElapsedSeconds = 0;
+  // Delayed/multi-tick skill impacts so strikes land with the
+  // animation beats instead of instantly on button press.
+  interface ScheduledStrike { atSeconds: number; run: () => void }
+  const scheduledStrikes: ScheduledStrike[] = [];
+  function scheduleStrike(delaySeconds: number, run: () => void): void {
+    scheduledStrikes.push({ atSeconds: engineElapsedSeconds + delaySeconds, run });
+  }
 
   function useSkill(skillId: HeroSkillId): boolean {
     const skill = skillById(skillId);
@@ -1584,7 +1664,6 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     if (!hero.playSkill(skillId)) {
       return false;
     }
-    audio.play(skillId === 'ember-slam' ? 'sword-heavy' : 'sword-light', 0.95);
     const derived = getDerivedStats();
     skillReadyAtSeconds.set(
       skillId,
@@ -1592,27 +1671,86 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     );
     const skillDamage =
       derived.baseDamage * skill.damageMultiplier * derived.skillDamageMultiplier;
-    damageDestructibles(skill.radiusMeters, skillDamage);
-    if (skillId === 'dash-strike') {
-      // Lunge through: step forward along facing before the cut lands.
-      hero.group.position.x += Math.sin(hero.group.rotation.y) * 2.2;
-      hero.group.position.z += Math.cos(hero.group.rotation.y) * 2.2;
-    }
-    combat.heroStrike({
-      x: hero.group.position.x,
-      z: hero.group.position.z,
-      facingRadians: hero.group.rotation.y,
-      radiusMeters: skill.radiusMeters,
-      arcDegrees: skillId === 'whirlwind' || skillId === 'ember-slam' ? 360 : 150,
-      damage: skillDamage,
-      poiseDamage: skill.poiseDamage,
-      knockbackForce: skillId === 'ember-slam' ? 6 : 3.5,
-      heavy: skillId === 'ember-slam',
-      critChance: derived.critChance,
-      critDamageMultiplier: derived.critDamageMultiplier,
-    });
-    if (skillId === 'ember-slam') {
-      shakeMagnitude = Math.max(shakeMagnitude, 0.18);
+    const strikeAt = (damageScale: number, heavy: boolean, finisher = false) => {
+      damageDestructibles(skill.radiusMeters, skillDamage * damageScale);
+      combat.heroStrike({
+        x: hero.group.position.x,
+        z: hero.group.position.z,
+        facingRadians: hero.group.rotation.y,
+        radiusMeters: skill.radiusMeters,
+        arcDegrees: skillId === 'whirlwind' || skillId === 'ember-slam' ? 360 : 165,
+        damage: skillDamage * damageScale,
+        poiseDamage: skill.poiseDamage * damageScale,
+        knockbackForce: skillId === 'ember-slam' ? 8.5 : skillId === 'whirlwind' ? 7.5 : skillId === 'dash-strike' ? 6 : 4.5,
+        heavy,
+        finisher,
+        fxColorHex: skillId === 'ember-slam' ? 0xff6a26 : 0x9fe8ff,
+        critChance: derived.critChance,
+        critDamageMultiplier: derived.critDamageMultiplier,
+      });
+    };
+    if (skillId === 'whirlwind') {
+      // Three spinning ticks with rings — a blender, not one tap.
+      audio.play('wind-whirl', 1, 1.1);
+      audio.play('sword-heavy', 1.05, 1.25);
+      [0.12, 0.42, 0.72].forEach((delay, tick) => {
+        scheduleStrike(delay, () => {
+          audio.play('wind-whirl', 0.9 + tick * 0.18, 0.85);
+          audio.play('sword-light', 0.95, 1.3 - tick * 0.12);
+          combat.spawnSkillFx('whirlwind', hero.group.position.x, hero.group.position.z,
+            hero.group.rotation.y, skill.radiusMeters, 0x9fe8ff);
+          strikeAt(0.72, tick === 2, tick === 2);
+        });
+      });
+    } else if (skillId === 'dash-strike') {
+      audio.play('sword-heavy', 1, 1.35);
+      const startX = hero.group.position.x;
+      const startZ = hero.group.position.z;
+      hero.group.position.x += Math.sin(hero.group.rotation.y) * 2.6;
+      hero.group.position.z += Math.cos(hero.group.rotation.y) * 2.6;
+      combat.spawnSkillFx('dash', hero.group.position.x, hero.group.position.z,
+        hero.group.rotation.y, skill.radiusMeters, 0xcfe8ff);
+      // Cut everything along the lunge path, not just the landing spot.
+      [0, 0.5, 1].forEach((fraction) => {
+        combat.heroStrike({
+          x: startX + (hero.group.position.x - startX) * fraction,
+          z: startZ + (hero.group.position.z - startZ) * fraction,
+          facingRadians: hero.group.rotation.y,
+          radiusMeters: skill.radiusMeters * 0.85,
+          arcDegrees: 200,
+          damage: skillDamage * (fraction === 1 ? 0.7 : 0.45),
+          poiseDamage: skill.poiseDamage * 0.6,
+          knockbackForce: 6,
+          heavy: fraction === 1,
+          finisher: fraction === 1,
+          fxColorHex: 0xcfe8ff,
+          critChance: derived.critChance,
+          critDamageMultiplier: derived.critDamageMultiplier,
+        });
+      });
+      shakeMagnitude = Math.max(shakeMagnitude, 0.14);
+    } else if (skillId === 'ember-slam') {
+      audio.play('sword-heavy', 0.9, 0.8);
+      // Impact lands on the slam beat with ring, shake and hit-stop.
+      scheduleStrike(0.48, () => {
+        audio.play('break-stone', 1.1);
+        audio.play(combatContactSfx('flesh-heavy'), 1.15);
+        combat.spawnSkillFx('slam', hero.group.position.x, hero.group.position.z,
+          hero.group.rotation.y, skill.radiusMeters, 0xff6a26);
+        strikeAt(1, true, true);
+        shakeMagnitude = Math.max(shakeMagnitude, 0.34);
+        hitStopSeconds = Math.max(hitStopSeconds, 0.13);
+      });
+    } else {
+      // Threefold Slash: three timed cuts matching the animation.
+      [0.1, 0.45, 0.85].forEach((delay, tick) => {
+        scheduleStrike(delay, () => {
+          audio.play(tick === 2 ? 'sword-heavy' : 'sword-light', 1, 1.05);
+          combat.spawnSkillFx('slash', hero.group.position.x, hero.group.position.z,
+            hero.group.rotation.y, skill.radiusMeters, tick === 2 ? 0xffd76a : 0xdfe8dd);
+          strikeAt(tick === 2 ? 0.85 : 0.6, tick === 2, tick === 2);
+        });
+      });
     }
     return true;
   }
@@ -1659,12 +1797,24 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
   {
     const introParams = new URLSearchParams(window.location.search);
     const isDeepLink =
-      introParams.has('slice') || introParams.has('boss') || introParams.has('pack');
+      introParams.has('slice') || introParams.has('boss') || introParams.has('pack')
+      || introParams.has('fx');
     const introSceneParam = introParams.get('introScene');
     if (introSceneParam !== null) {
       startIntro(Number(introSceneParam) || 0, 0.55);
-    } else if (!isDeepLink && introParams.get('intro') !== 'skip') {
+    } else if (!options.startInMenu && !isDeepLink && introParams.get('intro') !== 'skip') {
       startIntro();
+    }
+    // ?fx=whirlwind|dash-strike|ember-slam|slash-combo — impact-FX
+    // test: spawns a pack on the hero and casts on a loop.
+    const fxSkill = introParams.get('fx') as HeroSkillId | null;
+    if (fxSkill && skillById(fxSkill)) {
+      spawnArenaPack('mixed');
+      const castLoop = (): void => {
+        useSkill(fxSkill);
+        scheduleStrike(2.6, castLoop);
+      };
+      scheduleStrike(0.7, castLoop);
     }
   }
 
@@ -1719,12 +1869,17 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
       poiseDamage: move.poiseDamage,
       knockbackForce: move.knockbackForce,
       heavy: input === 'H' || move.effect === 'crush' || move.effect === 'launch',
+      finisher: resolution.finisher && resolution.sequence.length >= 3,
+      fxColorHex: move.trailColorHex,
       critChance: derived.critChance,
       critDamageMultiplier: derived.critDamageMultiplier,
     });
     if (input === 'H') {
       heavyRecoveryUntil = engineElapsedSeconds + move.durationSeconds * 0.55;
-      shakeMagnitude = Math.max(shakeMagnitude, 0.08 + charge * 0.12);
+      shakeMagnitude = Math.max(shakeMagnitude, 0.11 + charge * 0.16);
+    }
+    if (resolution.finisher && resolution.sequence.length >= 3) {
+      shakeMagnitude = Math.max(shakeMagnitude, 0.2);
     }
     notifyStateChange();
   }
@@ -1871,6 +2026,20 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     animationFrameId = requestAnimationFrame(animate);
     const rawDeltaSeconds = Math.min(clock.getDelta(), 0.05);
     if (paused) {
+      // Menu/pause backdrop: keep the Diablo framing on the hero
+      // (camera may never have been positioned before first pause).
+      flickerTime += rawDeltaSeconds;
+      atmosphere?.update(rawDeltaSeconds, flickerTime, hero.group.position);
+      const pausedOffset = CAMERA_OFFSET.clone().multiplyScalar(
+        cameraDistanceScaleForAspect(cameraAspect),
+      );
+      camera.position.copy(hero.group.position).add(pausedOffset);
+      camera.lookAt(hero.group.position.x, 0.65, hero.group.position.z);
+      heroLight.position.set(hero.group.position.x + 2.4, 2.1, hero.group.position.z + 1.2);
+      moonlight.position.set(hero.group.position.x + 11, 23, hero.group.position.z + 13);
+      moonlight.target.position.copy(hero.group.position);
+      rimLight.position.set(hero.group.position.x - 14, 10, hero.group.position.z - 16);
+      rimLight.target.position.copy(hero.group.position);
       renderer.render(scene, camera);
       return;
     }
@@ -1974,6 +2143,14 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
         const buffered = bufferedComboInput;
         bufferedComboInput = null;
         executeComboInput(buffered.input, buffered.charge);
+      }
+    }
+    // Scheduled skill impacts land on their animation beats.
+    for (let i = scheduledStrikes.length - 1; i >= 0; i -= 1) {
+      if (engineElapsedSeconds >= scheduledStrikes[i].atSeconds) {
+        const due = scheduledStrikes[i];
+        scheduledStrikes.splice(i, 1);
+        if (!heroDead) due.run();
       }
     }
     // Dodge afterimage ghosts fade out.
@@ -2218,7 +2395,7 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     }
     camera.lookAt(hero.group.position.x, 0.65, hero.group.position.z);
     heroLight.position.set(hero.group.position.x + 2.4, 2.1, hero.group.position.z + 1.2);
-    heroLight.intensity = 8.5 + Math.sin(flickerTime * 11) * 1.2 + Math.sin(flickerTime * 23) * 0.8;
+    heroLight.intensity = 12.5 + Math.sin(flickerTime * 11) * 1.2 + Math.sin(flickerTime * 23) * 0.8;
     moonlight.position.set(hero.group.position.x + 11, 23, hero.group.position.z + 13);
     rimLight.position.set(hero.group.position.x - 14, 10, hero.group.position.z - 16);
     rimLight.target.position.copy(hero.group.position);
@@ -2270,6 +2447,139 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     renderer.render(scene, camera);
   }
   animate();
+
+
+  // --- Save system + quality (game/save.ts, Options) ---
+  function setQuality(quality: QualityLevel): void {
+    const pixelRatioCap = quality === 'low' ? 1 : quality === 'medium' ? 1.25 : 1.5;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
+    const shadowSize = quality === 'low' ? 1024 : quality === 'medium' ? 1536 : 2048;
+    if (moonlight.shadow.mapSize.x !== shadowSize) {
+      moonlight.shadow.mapSize.set(shadowSize, shadowSize);
+      if (moonlight.shadow.map) {
+        moonlight.shadow.map.dispose();
+        moonlight.shadow.map = null;
+      }
+    }
+    handleResize();
+  }
+
+  function exportSaveState(): SaveStateData {
+    return {
+      actId: currentAct?.id ?? 'act1-forest',
+      zoneId: currentZoneId,
+      sliceStage: currentSliceStage(),
+      heroPosition: {
+        x: hero.group.position.x,
+        z: hero.group.position.z,
+        rotationY: hero.group.rotation.y,
+      },
+      heroHealth,
+      heroHealthPercent,
+      progression: {
+        ...progression,
+        allocated: { ...progression.allocated },
+      },
+      gold,
+      potions,
+      inventory: inventory.map((item) => ({ ...item, affixes: [...item.affixes] })),
+      equippedRolledItems: Object.fromEntries(
+        [...equippedRolledItems.entries()].map(([slot, item]) => [
+          slot,
+          { ...item, affixes: [...item.affixes] },
+        ]),
+      ),
+      equippedBaseItemIds: Object.fromEntries(
+        [...equippedBaseItems.entries()].map(([slot, item]) => [slot, item.id]),
+      ),
+      defeatedBossIds: [...routeProgress.defeatedBossIds],
+      talkedNpcIds: [...talkedNpcIds],
+      consequences: JSON.parse(JSON.stringify(consequenceState)) as ConsequenceState,
+    };
+  }
+
+  function clearEquippedGear(): void {
+    EQUIPMENT_SLOTS.forEach((slot) => {
+      hero.equip(slot, null);
+    });
+    equippedRolledItems.clear();
+    equippedBaseItems.clear();
+  }
+
+  function importSaveState(state: SaveStateData): void {
+    if (introCinematic?.active) introCinematic.skip();
+    progression.level = state.progression.level;
+    progression.experience = state.progression.experience;
+    progression.unspentPoints = state.progression.unspentPoints;
+    progression.allocated = { ...state.progression.allocated };
+    gold = state.gold;
+    potions = state.potions;
+    heroHealthPercent = state.heroHealthPercent;
+    inventory.splice(0, inventory.length, ...state.inventory);
+    Object.assign(consequenceState, JSON.parse(JSON.stringify(state.consequences)));
+    talkedNpcIds.clear();
+    state.talkedNpcIds.forEach((npcId) => talkedNpcIds.add(npcId));
+    activeEvent = null;
+    dialogueNpcId = null;
+    heroDead = false;
+    // Rebuild the act first (resets packs/boss gate), then restore
+    // route progress so a defeated Kiba stays defeated.
+    setAct(state.actId);
+    routeProgress.defeatedBossIds = [...state.defeatedBossIds];
+    currentZoneId = state.zoneId;
+    clearEquippedGear();
+    Object.entries(state.equippedBaseItemIds).forEach(([slot, itemId]) => {
+      if (itemId) equipItem(itemId);
+      void slot;
+    });
+    Object.values(state.equippedRolledItems).forEach((item) => {
+      if (!item) return;
+      const model = createEquipmentModel(item.modelKey);
+      if (model) {
+        hero.equip(item.slot, model);
+        equippedRolledItems.set(item.slot, item);
+        equippedBaseItems.delete(item.slot);
+      }
+    });
+    hero.group.position.set(state.heroPosition.x, 0, state.heroPosition.z);
+    hero.group.rotation.y = state.heroPosition.rotationY;
+    heroHealth = Math.max(1, Math.min(getDerivedStats().maxHealth, state.heroHealth));
+    if (state.actId === 'act1-forest' && state.sliceStage === 'kiba' && !kibaDefeated()) {
+      triggerKibaFight();
+    }
+    lastSliceStage = currentSliceStage();
+    notifyStateChange();
+  }
+
+  function newGame(withIntro: boolean): void {
+    const freshProgression = createProgression();
+    progression.level = freshProgression.level;
+    progression.experience = freshProgression.experience;
+    progression.unspentPoints = freshProgression.unspentPoints;
+    progression.allocated = { ...freshProgression.allocated };
+    gold = 60;
+    potions = 1;
+    heroHealthPercent = 100;
+    inventory.splice(0, inventory.length);
+    Object.assign(consequenceState, createConsequenceState());
+    routeProgress.defeatedBossIds = [];
+    talkedNpcIds.clear();
+    activeEvent = null;
+    dialogueNpcId = null;
+    lastDropSummary = null;
+    lastEventOutcome = null;
+    heroDead = false;
+    clearEquippedGear();
+    Object.values(STARTING_GEAR).forEach((itemId) => {
+      if (itemId) equipItem(itemId);
+    });
+    setAct('act1-forest');
+    heroHealth = getDerivedStats().maxHealth;
+    if (withIntro) {
+      startIntro();
+    }
+    notifyStateChange();
+  }
 
   function dispose(): void {
     audio.dispose();
@@ -2345,6 +2655,10 @@ export function createGameEngine(container: HTMLElement, callbacks: GameEngineCa
     },
     startIntro: (startScene?: number) => startIntro(startScene ?? 0),
     skipIntro,
+    setQuality,
+    exportSaveState,
+    importSaveState,
+    newGame,
     setAudioSettings: (settings: Partial<AudioSettings>) => {
       audio.setSettings(settings);
       notifyStateChange();

@@ -12,7 +12,7 @@ function isPortraitPhone(): boolean {
   return typeof window !== 'undefined' && window.matchMedia(PORTRAIT_PHONE_QUERY).matches;
 }
 
-export function RotateDeviceOverlay() {
+export function RotateDeviceOverlay({ enabled = true }: { enabled?: boolean }) {
   const [visible, setVisible] = useState<boolean>(isPortraitPhone);
 
   useEffect(() => {
@@ -29,7 +29,7 @@ export function RotateDeviceOverlay() {
     };
   }, []);
 
-  if (!visible) {
+  if (!enabled || !visible) {
     return null;
   }
 
