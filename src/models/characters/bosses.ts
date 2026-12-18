@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ball, box, cone, contactShadow, cylinder, taperedBox, torus } from '../helpers';
+import { ball, box, cone, contactShadow, cylinder, limb, spike, taperedBox, torus } from '../helpers';
 import { emissiveMaterial } from '../materials';
 
 // Boss models live in the library like every other character.
@@ -231,4 +231,408 @@ export function createElderroot(): THREE.Group {
     elderroot.add(twig);
   }
   return elderroot;
+}
+
+// --- Secret-boss rigs -------------------------------------------------
+// Builders return rig parts; enemies.ts wraps them in finalizeRig so
+// hit-flash cloning + contact shadow stay in one place. Same joints
+// as every creature: body / head / arm pivots / leg pivots (+ knees,
+// elbows where jointed). No chibi: adult proportions, dark palette,
+// glowing-eye tells, readable silhouettes at phone size.
+
+export interface BossRigParts {
+  group: THREE.Group;
+  body: THREE.Group;
+  head: THREE.Group;
+  armLeft: THREE.Group;
+  armRight: THREE.Group;
+  legs: THREE.Group[];
+  knees: THREE.Group[];
+  elbows: THREE.Group[];
+  heightMeters: number;
+}
+
+function bossEyes(
+  parent: THREE.Group,
+  spacing: number,
+  heightY: number,
+  forwardZ: number,
+  paletteKey: 'emberOrange' | 'emeraldBright' | 'emberGlow' = 'emberOrange',
+  size = 0.04,
+): void {
+  [-1, 1].forEach((sideSign) => {
+    const eye = new THREE.Mesh(
+      new THREE.OctahedronGeometry(size * 0.72),
+      emissiveMaterial(paletteKey, 2.2),
+    );
+    eye.position.set(spacing * sideSign, heightY, forwardZ);
+    parent.add(eye);
+  });
+}
+
+// The Bell Warden: a shrine keeper grown into his own bronze bell.
+// Flared bell torso, bell-dome helm with an eye slit, bell gauntlets,
+// clapper mace, moss + drowned rope, green rot cracks in the bronze.
+export function createBellWarden(): BossRigParts {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 0.98;
+  group.add(body);
+
+  // Bell torso: narrow shoulders flaring to a heavy bronze skirt.
+  body.add(cylinder(0.34, 0.58, 1.05, 10, 'goldDull', [0, 0.08, 0], 'metal'));
+  body.add(cylinder(0.58, 0.66, 0.22, 10, 'goldBright', [0, -0.5, 0], 'metal'));
+  [0.42, 0.12, -0.2].forEach((ringY, ringIndex) => {
+    const ring = torus(0.4 + ringIndex * 0.09, 0.028, ringIndex % 2 ? 'goldBright' : 'rustBrown', [0, ringY, 0], 'metal');
+    ring.rotation.x = Math.PI / 2;
+    body.add(ring);
+  });
+  // Rivet rows + vertical casting ribs down the bell.
+  for (let ribIndex = 0; ribIndex < 10; ribIndex += 1) {
+    const angle = (ribIndex / 10) * Math.PI * 2;
+    const rib = box(0.045, 0.9, 0.045, 'rustBrown',
+      [Math.sin(angle) * 0.47, 0.05, Math.cos(angle) * 0.47], 'metal');
+    rib.rotation.y = angle;
+    rib.rotation.x = Math.cos(angle) * 0.16;
+    rib.rotation.z = -Math.sin(angle) * 0.16;
+    body.add(rib);
+    body.add(ball(0.032, 0.032, 0.032, 'goldBright',
+      [Math.sin(angle) * 0.6, -0.42, Math.cos(angle) * 0.6], 'metal', 5, 4));
+  }
+  // Shoulder bells + hanging rope tassels + moss skirt.
+  [-1, 1].forEach((sideSign) => {
+    body.add(cylinder(0.16, 0.26, 0.34, 8, 'goldDull', [0.52 * sideSign, 0.52, 0], 'metal'));
+    body.add(ball(0.06, 0.06, 0.06, 'ironDark', [0.52 * sideSign, 0.3, 0], 'metal', 6, 5));
+    body.add(cylinder(0.018, 0.018, 0.42, 4, 'cordRed', [0.58 * sideSign, 0.12, 0.14], 'cloth'));
+    body.add(cone(0.055, 0.18, 5, 'cordRed', [0.58 * sideSign, -0.16, 0.14], 'cloth'));
+  });
+  for (let mossIndex = 0; mossIndex < 7; mossIndex += 1) {
+    const angle = (mossIndex / 7) * Math.PI * 2 + 0.3;
+    body.add(ball(0.13, 0.08, 0.11, mossIndex % 2 ? 'mossDark' : 'forestGreenSickly',
+      [Math.sin(angle) * 0.56, -0.58, Math.cos(angle) * 0.56], 'cloth', 6, 4));
+  }
+  // Green rot cracks glowing through the bronze chest.
+  for (let crackIndex = 0; crackIndex < 4; crackIndex += 1) {
+    const crack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.014, 0.3, 0.016),
+      emissiveMaterial('corruptionGreen', 1.3),
+    );
+    crack.position.set(-0.18 + crackIndex * 0.12, 0.12 - (crackIndex % 2) * 0.14, 0.5 - crackIndex * 0.015);
+    crack.rotation.z = (crackIndex - 1.5) * 0.35;
+    body.add(crack);
+  }
+  const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.09), emissiveMaterial('corruptionGreen', 2));
+  chestCore.position.set(0, 0.28, 0.44);
+  body.add(chestCore);
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.82, 0);
+  body.add(head);
+  // Bell-dome helm: flared bronze, dark eye slit, hanging clapper chin.
+  head.add(cylinder(0.2, 0.34, 0.52, 9, 'goldDull', [0, 0.1, 0], 'metal'));
+  head.add(ball(0.21, 0.16, 0.21, 'goldDull', [0, 0.38, 0], 'metal', 8, 6));
+  head.add(torus(0.09, 0.025, 'goldBright', [0, 0.56, 0], 'metal'));
+  head.add(box(0.34, 0.07, 0.06, 'hairBlack', [0, 0.08, 0.27], 'matte'));
+  bossEyes(head, 0.09, 0.08, 0.3, 'emeraldBright', 0.042);
+  head.add(ball(0.07, 0.1, 0.07, 'ironDark', [0, -0.24, 0.1], 'metal', 6, 5));
+  [-1, 1].forEach((sideSign) => {
+    head.add(cylinder(0.05, 0.09, 0.2, 6, 'goldBright', [0.3 * sideSign, -0.08, 0], 'metal'));
+    const rope = cylinder(0.014, 0.014, 0.34, 4, 'cordRed', [0.3 * sideSign, -0.34, 0], 'cloth');
+    head.add(rope);
+  });
+
+  // Massive arms ending in bell gauntlets; clapper mace in the right.
+  const elbows: THREE.Group[] = [];
+  const makeArm = (sideSign: number): THREE.Group => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(0.5 * sideSign, 0.44, 0);
+    shoulder.add(limb(0.19, 0.14, 0.58, 'clothDark', [0.1 * sideSign, -0.28, 0], 'cloth'));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.16 * sideSign, -0.56, 0);
+    elbow.add(limb(0.14, 0.11, 0.5, 'clothDark', [0, -0.22, 0], 'cloth'));
+    elbow.add(cylinder(0.13, 0.22, 0.36, 8, 'goldDull', [0, -0.56, 0], 'metal'));
+    elbow.add(torus(0.22, 0.03, 'goldBright', [0, -0.72, 0], 'metal'));
+    const gauntletRing = elbow.children[elbow.children.length - 1] as THREE.Mesh;
+    gauntletRing.rotation.x = Math.PI / 2;
+    shoulder.add(elbow);
+    elbows.push(elbow);
+    shoulder.rotation.z = 0.32 * sideSign;
+    body.add(shoulder);
+    return shoulder;
+  };
+  const armLeft = makeArm(-1);
+  const armRight = makeArm(1);
+  const mace = new THREE.Group();
+  mace.position.set(0, -0.66, 0.04);
+  mace.add(cylinder(0.035, 0.045, 0.85, 6, 'woodDark', [0, 0.28, 0], 'matte'));
+  mace.add(ball(0.17, 0.2, 0.17, 'ironDark', [0, 0.82, 0], 'metal', 8, 6));
+  for (let studIndex = 0; studIndex < 6; studIndex += 1) {
+    const angle = (studIndex / 6) * Math.PI * 2;
+    const stud = spike(0.045, 0.18, 'goldBright',
+      [Math.sin(angle) * 0.18, 0.82, Math.cos(angle) * 0.18], 'metal');
+    stud.rotation.z = -Math.sin(angle) * 1.25;
+    stud.rotation.x = Math.cos(angle) * 1.25;
+    mace.add(stud);
+  }
+  mace.rotation.x = 0.45;
+  elbows[1].add(mace);
+
+  const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
+  [-1, 1].forEach((sideSign) => {
+    const hip = new THREE.Group();
+    hip.position.set(0.27 * sideSign, -0.58, 0);
+    hip.add(limb(0.17, 0.12, 0.4, 'clothDark', [0, -0.18, 0], 'cloth'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.36, 0);
+    knee.add(cylinder(0.1, 0.15, 0.34, 7, 'goldDull', [0, -0.14, 0], 'metal'));
+    knee.add(box(0.19, 0.1, 0.32, 'ironDark', [0, -0.34, 0.06], 'metal'));
+    hip.add(knee);
+    body.add(hip);
+    legs.push(hip);
+    knees.push(knee);
+  });
+
+  return { group, body, head, armLeft, armRight, legs, knees, elbows, heightMeters: 2.35 };
+}
+
+// White Stag Revenant: a dead spirit deer, bone-pale, ribcage showing,
+// branching antlers around a small moon. Slender, tall, wrong.
+export function createWhiteStag(): BossRigParts {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 1.12;
+  group.add(body);
+  const hide = 'furPale';
+
+  const torso = taperedBox(0.44, 0.3, 1.25, 0.85, 0.5, hide, [0, 0, -0.05], 'cloth');
+  torso.rotation.x = Math.PI / 2;
+  body.add(torso);
+  body.add(ball(0.27, 0.31, 0.4, hide, [0, 0.03, 0.42], 'cloth', 7, 5));
+  // Exposed ribcage over a dark hollow belly.
+  body.add(ball(0.24, 0.26, 0.42, 'clothDark', [0, -0.08, -0.05], 'cloth', 7, 5));
+  for (let ribIndex = 0; ribIndex < 5; ribIndex += 1) {
+    const rib = torus(0.3 - ribIndex * 0.015, 0.018, 'bone', [0, -0.02, 0.28 - ribIndex * 0.2], 'matte');
+    body.add(rib);
+  }
+  // Spine ridge + torn hide flaps + green veins.
+  for (let spineIndex = 0; spineIndex < 6; spineIndex += 1) {
+    body.add(ball(0.05, 0.07, 0.06, 'bone', [0, 0.3, 0.45 - spineIndex * 0.2], 'matte', 5, 4));
+  }
+  [-1, 1].forEach((sideSign) => {
+    const flap = taperedBox(0.03, 0.05, 0.4, 0.3, 0.42, hide, [0.27 * sideSign, -0.14, -0.3], 'cloth');
+    flap.rotation.z = 0.18 * sideSign;
+    body.add(flap);
+    for (let veinIndex = 0; veinIndex < 3; veinIndex += 1) {
+      const vein = box(0.015, 0.03, 0.34 - veinIndex * 0.05, 'corruptionGreen',
+        [sideSign * 0.25, 0.14 - veinIndex * 0.12, 0.36 - veinIndex * 0.26]);
+      vein.material = emissiveMaterial('corruptionGreen', 1.2);
+      vein.rotation.x = 0.45 - veinIndex * 0.3;
+      body.add(vein);
+    }
+  });
+  // Long neck rising to the head.
+  const neck = limb(0.13, 0.19, 0.75, hide, [0, 0.38, 0.72], 'cloth');
+  neck.rotation.x = 0.55;
+  body.add(neck);
+  for (let maneIndex = 0; maneIndex < 4; maneIndex += 1) {
+    const mane = cone(0.06, 0.3, 4, 'bonePale', [0, 0.52 - maneIndex * 0.16, 0.52 + maneIndex * 0.1], 'cloth');
+    mane.rotation.x = -0.7;
+    body.add(mane);
+  }
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.72, 0.98);
+  body.add(head);
+  head.add(taperedBox(0.24, 0.34, 0.36, 0.42, 0.36, hide, [0, 0, 0], 'cloth'));
+  const muzzle = taperedBox(0.13, 0.2, 0.4, 0.26, 0.2, 'bonePale', [0, -0.08, 0.32], 'cloth');
+  muzzle.rotation.x = Math.PI / 2;
+  head.add(muzzle);
+  head.add(ball(0.055, 0.045, 0.05, 'hairBlack', [0, -0.04, 0.55], 'matte', 6, 5));
+  [-1, 1].forEach((sideSign) => {
+    const ear = cone(0.07, 0.26, 4, hide, [0.2 * sideSign, 0.1, -0.08], 'cloth');
+    ear.rotation.z = -1.1 * sideSign;
+    head.add(ear);
+    const fang = cone(0.02, 0.13, 4, 'bone', [0.06 * sideSign, -0.22, 0.42], 'matte');
+    fang.rotation.x = Math.PI;
+    head.add(fang);
+  });
+  bossEyes(head, 0.1, 0.06, 0.2, 'emeraldBright', 0.04);
+  // Branching antlers: main beam + three tines a side, moon between.
+  [-1, 1].forEach((sideSign) => {
+    const beam = cylinder(0.018, 0.045, 0.95, 5, 'bone', [0.3 * sideSign, 0.52, -0.12], 'matte');
+    beam.rotation.z = -0.55 * sideSign;
+    beam.rotation.x = -0.25;
+    head.add(beam);
+    const tineSpecs: Array<[number, number, number, number]> = [
+      [0.16, 0.42, 0.02, 0.5],
+      [0.34, 0.68, -0.16, 0.62],
+      [0.52, 0.88, -0.3, 0.5],
+    ];
+    tineSpecs.forEach(([tineX, tineY, tineZ, tineLength]) => {
+      const tine = cylinder(0.01, 0.028, tineLength, 5, 'bone',
+        [tineX * sideSign, tineY, tineZ], 'matte');
+      tine.rotation.z = -0.3 * sideSign;
+      tine.rotation.x = 0.35;
+      head.add(tine);
+    });
+  });
+  const moon = new THREE.Mesh(new THREE.OctahedronGeometry(0.09), emissiveMaterial('emberGlow', 1.9));
+  moon.position.set(0, 0.78, -0.05);
+  head.add(moon);
+  const moonRing = torus(0.16, 0.012, 'bonePale', [0, 0.78, -0.05], 'matte');
+  head.add(moonRing);
+
+  const tail = limb(0.06, 0.02, 0.5, hide, [0, 0.14, -0.78], 'cloth');
+  tail.rotation.x = 1.2;
+  body.add(tail);
+
+  const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
+  const legPositions: Array<[number, number]> = [
+    [-0.18, 0.45],
+    [0.18, 0.45],
+    [-0.17, -0.48],
+    [0.17, -0.48],
+  ];
+  legPositions.forEach(([legX, legZ]) => {
+    const hip = new THREE.Group();
+    hip.position.set(legX, -0.2, legZ);
+    hip.add(limb(0.09, 0.05, 0.52, hide, [0, -0.24, 0], 'cloth'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.5, 0);
+    knee.add(limb(0.045, 0.032, 0.46, 'bonePale', [0, -0.2, 0.01], 'cloth'));
+    knee.add(box(0.08, 0.09, 0.15, 'hairBlack', [0, -0.45, 0.04], 'matte'));
+    hip.add(knee);
+    body.add(hip);
+    legs.push(hip);
+    knees.push(knee);
+  });
+
+  return {
+    group, body, head,
+    armLeft: legs[0], armRight: legs[1],
+    legs, knees, elbows: [], heightMeters: 2.3,
+  };
+}
+
+// Shared spider rig: Widow of the Cellar (boss) and her spiderlings
+// (enemy, scaled down in data) reuse one builder, never duplicate.
+// Bulbous abdomen, eight jointed legs, fang cluster, eye cluster;
+// the widow adds the hourglass mark, bone crown, veil silk, egg sacs.
+export function createSpiderParts(options: { widow?: boolean } = {}): BossRigParts {
+  const widow = options.widow ?? false;
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = widow ? 0.78 : 0.62;
+  group.add(body);
+  const chitin = widow ? 'crowBlack' : 'clothDark';
+
+  // Abdomen: big teardrop behind, cephalothorax in front.
+  body.add(ball(0.52, 0.46, 0.68, chitin, [0, 0.08, -0.52], 'cloth', 8, 6));
+  body.add(ball(0.34, 0.3, 0.4, chitin, [0, 0, 0.28], 'cloth', 8, 6));
+  body.add(cylinder(0.16, 0.22, 0.34, 7, chitin, [0, 0.02, -0.08], 'cloth'));
+  const waist = body.children[body.children.length - 1] as THREE.Mesh;
+  waist.rotation.x = Math.PI / 2;
+  // Abdomen banding + spinnerets + silk strands.
+  for (let bandIndex = 0; bandIndex < 4; bandIndex += 1) {
+    const band = torus(0.44 - bandIndex * 0.05, 0.02, widow ? 'capeRedDark' : 'clothGrey',
+      [0, 0.1, -0.28 - bandIndex * 0.22], 'cloth');
+    band.scale.set(1, 0.9, 1);
+    body.add(band);
+  }
+  [-1, 1].forEach((sideSign) => {
+    const spinneret = cone(0.05, 0.22, 5, 'bonePale', [0.09 * sideSign, -0.02, -1.18], 'matte');
+    spinneret.rotation.x = -1.9;
+    body.add(spinneret);
+  });
+  if (widow) {
+    // Hourglass mark on the abdomen top.
+    const markTop = cone(0.16, 0.3, 4, 'bloodRed', [0, 0.52, -0.42], 'matte');
+    markTop.rotation.x = Math.PI / 2;
+    markTop.scale.y = 0.35;
+    body.add(markTop);
+    const markBottom = cone(0.16, 0.3, 4, 'bloodRed', [0, 0.5, -0.74], 'matte');
+    markBottom.rotation.x = -Math.PI / 2;
+    markBottom.scale.y = 0.35;
+    body.add(markBottom);
+    // Bone crown spines + veil silk sheets off the abdomen.
+    for (let crownIndex = 0; crownIndex < 5; crownIndex += 1) {
+      const angle = (crownIndex / 4 - 0.5) * 1.5;
+      const crownSpine = spike(0.045, 0.42 - Math.abs(crownIndex - 2) * 0.07, 'bone',
+        [Math.sin(angle) * 0.3, 0.42, 0.3 - Math.abs(crownIndex - 2) * 0.05], 'matte');
+      crownSpine.rotation.z = -Math.sin(angle) * 0.7;
+      crownSpine.rotation.x = -0.35;
+      body.add(crownSpine);
+    }
+    [-1, 1].forEach((sideSign) => {
+      const veil = taperedBox(0.03, 0.06, 0.7, 0.5, 0.85, 'bonePale',
+        [0.5 * sideSign, -0.18, -0.62], 'cloth');
+      veil.rotation.z = 0.22 * sideSign;
+      body.add(veil);
+      // Egg sacs slung under the abdomen.
+      body.add(ball(0.17, 0.2, 0.17, 'bonePale', [0.28 * sideSign, -0.42, -0.72], 'cloth', 7, 5));
+      body.add(ball(0.12, 0.14, 0.12, 'clothGrey', [0.4 * sideSign, -0.34, -0.4], 'cloth', 6, 5));
+    });
+  }
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.02, 0.62);
+  body.add(head);
+  head.add(ball(0.24, 0.2, 0.22, chitin, [0, 0, 0], 'cloth', 7, 5));
+  // Eye cluster: two big, four small, all ember.
+  bossEyes(head, 0.09, 0.08, 0.19, 'emberOrange', 0.045);
+  [-0.16, -0.05, 0.05, 0.16].forEach((eyeX) => {
+    const smallEye = new THREE.Mesh(new THREE.OctahedronGeometry(0.018), emissiveMaterial('emberOrange', 2));
+    smallEye.position.set(eyeX, 0.16, 0.16);
+    head.add(smallEye);
+  });
+  // Chelicerae + paired fangs + pedipalps.
+  [-1, 1].forEach((sideSign) => {
+    head.add(ball(0.09, 0.11, 0.13, chitin, [0.12 * sideSign, -0.08, 0.14], 'cloth', 6, 5));
+    const fang = cone(0.035, widow ? 0.34 : 0.24, 5, 'bone', [0.11 * sideSign, -0.26, 0.24], 'matte');
+    fang.rotation.x = Math.PI - 0.35;
+    head.add(fang);
+    const palp = limb(0.035, 0.02, 0.34, chitin, [0.24 * sideSign, -0.14, 0.18], 'cloth');
+    palp.rotation.z = 0.7 * sideSign;
+    palp.rotation.x = 0.5;
+    head.add(palp);
+  });
+
+  // Eight jointed legs, splayed; knees bend up then down to the floor.
+  const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
+  [-1, 1].forEach((sideSign) => {
+    for (let legIndex = 0; legIndex < 4; legIndex += 1) {
+      const hip = new THREE.Group();
+      hip.position.set(0.3 * sideSign, -0.05, 0.42 - legIndex * 0.3);
+      const upper = limb(0.055, 0.04, 0.62, chitin, [0.26 * sideSign, 0.14, 0], 'cloth');
+      upper.rotation.z = 1.15 * sideSign;
+      hip.add(upper);
+      const knee = new THREE.Group();
+      knee.position.set(0.55 * sideSign, 0.3, 0);
+      knee.add(ball(0.055, 0.055, 0.055, chitin, [0, 0, 0], 'cloth', 6, 5));
+      const lower = limb(0.038, 0.018, 0.85, chitin, [0.14 * sideSign, -0.38, 0], 'cloth');
+      lower.rotation.z = 0.32 * sideSign;
+      knee.add(lower);
+      const footClaw = cone(0.02, 0.14, 4, 'bone', [0.3 * sideSign, -0.8, 0.02], 'matte');
+      footClaw.rotation.x = 1.3;
+      knee.add(footClaw);
+      hip.add(knee);
+      hip.rotation.y = (legIndex - 1.5) * 0.34 * sideSign;
+      body.add(hip);
+      legs.push(hip);
+      knees.push(knee);
+    }
+  });
+
+  return {
+    group, body, head,
+    armLeft: legs[0], armRight: legs[4],
+    legs, knees, elbows: [], heightMeters: widow ? 1.5 : 1.15,
+  };
+}
+
+export function createWidowOfTheCellar(): BossRigParts {
+  return createSpiderParts({ widow: true });
 }

@@ -25,6 +25,12 @@ import { TOWNS, VENDOR_STOCK } from '../data/towns';
 import { advanceQuest } from '../data/quests';
 import { COPY } from '../ui/translations';
 import { act2Crypt } from '../acts/act2-crypt/scene';
+import {
+  buildAct1World,
+  type Act1NpcPlacement,
+  type Act1World,
+} from '../acts/act1-forest/act1-world';
+import { ACT1_ROUTE, zoneById, type ZoneId } from '../data/zones';
 import { createAtmosphere, type Atmosphere } from './atmosphere';
 import { createIntroCinematic, type IntroCinematic } from './intro';
 import {
@@ -213,6 +219,8 @@ export interface EngineStateSnapshot {
   audioMuted: boolean;
   // Act 1 slice: objective stage, NPC dialogue, interact prompt.
   sliceStage: SliceStage;
+  zoneName: string;
+  objective: string;
   interactNpcName: string | null;
   // Intro cinematic overlay state (null when gameplay is running).
   intro: {
@@ -283,6 +291,7 @@ export interface GameEngine {
   dodge(): boolean;
   setBlocking(held: boolean): void;
   startSliceAt(stage: 'village' | 'bridge' | 'kiba'): void;
+  startAtZone(zoneId: string): void;
   usePotion(): boolean;
   respawn(): void;
   // Menu/pause: freezes simulation, keeps rendering the scene behind.
@@ -372,11 +381,11 @@ export function createGameEngine(
   scene.add(rimLight.target);
 
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(76, 48),
+    new THREE.CircleGeometry(360, 48),
     new THREE.MeshStandardMaterial({ color: 0x2c2e33, flatShading: true, roughness: 1 }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.z = -4; // slice route runs village (+Z) to arena (-Z)
+  ground.position.z = -248; // full Act 1 route: village (+Z) to Elderroot (-518)
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -466,6 +475,16 @@ export function createGameEngine(
 
   // --- Act 1 slice state ---
   let sliceHandles: SliceHandles | null = null;
+  let act1World: Act1World | null = null;
+  const spawnedPackIds = new Set<string>();
+  const spawnedBossIds = new Set<string>();
+  const visitedZoneIds = new Set<string>();
+  const discoveredWaypointZoneIds = new Set<string>(['emberfall-village']);
+  const solvedPuzzleBossIds = new Set<string>();
+  let bellOrderProgress = 0;
+  let litLanternUntil = new Map<string, number>();
+  let brokenBarrelCount = 0;
+  let lastStreamCheckSeconds = -1;
   let introCinematic: IntroCinematic | null = null;
   let atmosphere: Atmosphere | null = null;
   let kibaSpawned = false;
@@ -480,24 +499,58 @@ export function createGameEngine(
   }
 
   function currentSliceStage(): SliceStage {
-    return sliceStageForState({
-      heroZ: hero.group.position.z,
-      kibaSpawned,
-      kibaDefeated: kibaDefeated(),
-    });
+    if (routeProgress.defeatedBossIds.includes('elderroot')) return 'complete';
+    if (kibaDefeated()) return 'bridge';
+    if (kibaSpawned) return 'kiba';
+    return currentZoneId === 'emberfall-village' ? 'village' : 'bridge';
+  }
+
+  function zoneAtHero(): ZoneId | null {
+    if (!act1World) return null;
+    const hx = hero.group.position.x;
+    const hz = hero.group.position.z;
+    // Secrets first (they overlap parent latitude bands).
+    const ordered = [...act1World.zones].sort((a, b) =>
+      a.kind === 'secret' ? -1 : b.kind === 'secret' ? 1 : 0,
+    );
+    for (const zone of ordered) {
+      const b = zone.bounds;
+      if (hx >= b.minX && hx <= b.maxX && hz >= b.minZ && hz <= b.maxZ) return zone.id;
+    }
+    return null;
+  }
+
+  function currentObjective(): string {
+    if (routeProgress.defeatedBossIds.includes('elderroot')) {
+      return 'Elderroot is dead. Diana was taken below — the tomb door stands open. (Act 2)';
+    }
+    const zoneId = (currentZoneId || 'emberfall-village') as ZoneId;
+    let definition;
+    try { definition = zoneById(zoneId); } catch { return 'Follow Diana\'s trail north.'; }
+    if (definition.kind === 'secret' && definition.bossId && !routeProgress.defeatedBossIds.includes(definition.bossId)) {
+      return definition.puzzle ?? `Face ${bossById(definition.bossId).name}`;
+    }
+    if (definition.gateBossId && !routeProgress.defeatedBossIds.includes(definition.gateBossId)) {
+      return `Defeat ${bossById(definition.gateBossId).name} to open the way north`;
+    }
+    if (definition.bossId && !routeProgress.defeatedBossIds.includes(definition.bossId)) {
+      return `Face ${bossById(definition.bossId).name}`;
+    }
+    const next = definition.nextZoneId ? zoneById(definition.nextZoneId).name : null;
+    return next ? `Head north to ${next} — follow Diana\'s trail` : 'Follow Diana\'s trail';
   }
 
   function npcDefinition(npcId: string) {
     return TOWNS[0].npcs.find((npc) => npc.npcId === npcId);
   }
 
-  function nearestSliceNpc(): (typeof SLICE_NPCS)[number] | null {
-    if (currentAct?.id !== 'act1-forest' || heroDead) {
+  function nearestSliceNpc(): Act1NpcPlacement | null {
+    if (currentAct?.id !== 'act1-forest' || heroDead || !act1World) {
       return null;
     }
-    let nearest: (typeof SLICE_NPCS)[number] | null = null;
+    let nearest: Act1NpcPlacement | null = null;
     let nearestDistance = 2.9;
-    SLICE_NPCS.forEach((placement) => {
+    act1World.npcs.forEach((placement) => {
       const distance = Math.hypot(
         hero.group.position.x - placement.x,
         hero.group.position.z - placement.z,
@@ -794,18 +847,36 @@ export function createGameEngine(
 
   function spawnBossArena(bossId: string): void {
     if (introCinematic?.active) introCinematic.skip();
+    if (currentAct?.id !== 'act1-forest') setAct('act1-forest');
     combat.clear();
+    spawnedPackIds.clear();
     activeEvent = null;
-    hero.group.position.set(SLICE_ARENA_SPAWN.x, 0, SLICE_ARENA_SPAWN.z);
+    const arena = act1World?.bossArenas.find((entry) => entry.bossId === bossId);
+    if (arena) {
+      hero.group.position.set(arena.triggerX, 0, arena.triggerZ);
+      currentZoneId = arena.zoneId;
+    }
     hero.group.rotation.y = Math.PI;
     const buffs =
       bossId === 'elderroot'
         ? lieutenantBuffsRemaining('elderroot', routeProgress.defeatedBossIds)
         : [];
-    combat.spawnBoss(bossId, KIBA_SPAWN.x, KIBA_SPAWN.z, buffs);
+    combat.spawnBoss(bossId, arena?.spawnX ?? KIBA_SPAWN.x, arena?.spawnZ ?? KIBA_SPAWN.z, buffs);
+    spawnedBossIds.add(bossId);
     if (bossId === 'kiba-alpha') kibaSpawned = true;
-    // A few destructibles in the arena to smash mid-fight.
-    spawnDestructibles(currentAct?.id ?? 'act1-forest');
+    notifyStateChange();
+  }
+
+  function triggerBoss(bossId: string, spawnX: number, spawnZ: number): void {
+    if (spawnedBossIds.has(bossId) || routeProgress.defeatedBossIds.includes(bossId)) return;
+    spawnedBossIds.add(bossId);
+    if (bossId === 'kiba-alpha') kibaSpawned = true;
+    const buffs =
+      bossId === 'elderroot'
+        ? lieutenantBuffsRemaining('elderroot', routeProgress.defeatedBossIds)
+        : [];
+    combat.spawnBoss(bossId, spawnX, spawnZ, buffs);
+    lastCombatEvent = bossById(bossId).name;
     notifyStateChange();
   }
 
@@ -830,8 +901,17 @@ export function createGameEngine(
     heroDead = false;
     heroHealth = getDerivedStats().maxHealth;
     // Rise at the arena gate mid-boss-fight, else back in the village.
-    const respawnPoint =
-      kibaSpawned && !kibaDefeated() ? SLICE_ARENA_SPAWN : SLICE_SPAWN;
+    // Reset any live boss so re-entering its arena re-triggers it.
+    const liveBoss = combat.getBossAgent();
+    if (liveBoss && liveBoss.state !== 'dead') {
+      spawnedBossIds.delete(liveBoss.definitionId);
+      if (liveBoss.definitionId === 'kiba-alpha') kibaSpawned = false;
+      combat.clear();
+      spawnedPackIds.clear();
+    }
+    const respawnZone = [...discoveredWaypointZoneIds].pop() ?? 'emberfall-village';
+    const respawnLayout = act1World?.zoneById.get(respawnZone as ZoneId);
+    const respawnPoint = respawnLayout ? respawnLayout.spawn : SLICE_SPAWN;
     hero.group.position.set(respawnPoint.x, 0, respawnPoint.z);
     hero.group.rotation.y = Math.PI;
     heroInvulnerableUntil = engineElapsedSeconds + 1.5;
@@ -986,9 +1066,11 @@ export function createGameEngine(
       lastCombatEvent,
       audioMuted: audio.getSettings().muted,
       sliceStage: currentSliceStage(),
+      zoneName: (() => { try { return zoneById(currentZoneId as ZoneId).name; } catch { return currentZoneId; } })(),
+      objective: currentObjective(),
       interactNpcName: dialogueNpcId
         ? null
-        : (npcDefinition(nearestSliceNpc()?.npcId ?? '')?.name ?? null),
+        : (nearestSliceNpc()?.name ?? null),
       intro: introCinematic?.active
         ? {
             sceneIndex: introCinematic.sceneIndex,
@@ -1004,9 +1086,12 @@ export function createGameEngine(
     if (!dialogueNpcId) {
       return null;
     }
-    const placement = SLICE_NPCS.find((npc) => npc.npcId === dialogueNpcId);
-    const definition = npcDefinition(dialogueNpcId);
-    if (!placement || !definition) {
+    const placement = act1World?.npcs.find((npc) => npc.npcId === dialogueNpcId);
+    const definition = npcDefinition(dialogueNpcId) ?? {
+      name: placement?.name ?? dialogueNpcId,
+      role: placement?.kind ?? '',
+    };
+    if (!placement) {
       return null;
     }
     const alreadyTalked = talkedNpcIds.has(dialogueNpcId);
@@ -1044,12 +1129,81 @@ export function createGameEngine(
     };
   }
 
+  function interactPuzzleOrWaypoint(): boolean {
+    if (!act1World) return false;
+    const hx = hero.group.position.x;
+    const hz = hero.group.position.z;
+    for (const prop of act1World.puzzleProps) {
+      if (Math.hypot(prop.x - hx, prop.z - hz) > 3) continue;
+      if (prop.kind === 'bell') {
+        prop.ring?.();
+        audio.play('ui-click');
+        if (prop.orderIndex === bellOrderProgress) {
+          bellOrderProgress += 1;
+          lastCombatEvent = `Bell ${prop.sizeLabel ?? ''} rings true (${bellOrderProgress}/3)`;
+          if (bellOrderProgress >= 3) {
+            solvedPuzzleBossIds.add('bell-warden');
+            lastCombatEvent = 'The shrine floor rises — the Bell Warden wakes!';
+            const arena = act1World.bossArenas.find((a) => a.bossId === 'bell-warden');
+            if (arena) triggerBoss('bell-warden', arena.spawnX, arena.spawnZ);
+          }
+        } else {
+          bellOrderProgress = 0;
+          lastCombatEvent = 'Wrong order — wisps stir. Small, large, medium.';
+          combat.spawnAmbush('lantern-wisp', 2, hx, hz);
+        }
+        notifyStateChange();
+        return true;
+      }
+      if (prop.kind === 'lantern') {
+        prop.setLit?.(true);
+        litLanternUntil.set(prop.id, engineElapsedSeconds + 20);
+        audio.play('ui-click');
+        const litCount = [...litLanternUntil.values()].filter((until) => until > engineElapsedSeconds).length;
+        lastCombatEvent = `Lantern lit (${litCount}/4) — hurry!`;
+        if (litCount >= 4) {
+          solvedPuzzleBossIds.add('white-stag-revenant');
+          lastCombatEvent = 'Moonlight pools — the White Stag Revenant appears!';
+          const arena = act1World.bossArenas.find((a) => a.bossId === 'white-stag-revenant');
+          if (arena) triggerBoss('white-stag-revenant', arena.spawnX, arena.spawnZ);
+        }
+        notifyStateChange();
+        return true;
+      }
+    }
+    for (const waypoint of act1World.waypoints) {
+      if (Math.hypot(waypoint.x - hx, waypoint.z - hz) > 3) continue;
+      discoveredWaypointZoneIds.add(waypoint.zoneId);
+      // Travel: village <-> farthest discovered waypoint.
+      const targetZoneId =
+        waypoint.zoneId === 'emberfall-village'
+          ? ([...discoveredWaypointZoneIds].filter((id) => id !== 'emberfall-village').pop() ?? 'emberfall-village')
+          : 'emberfall-village';
+      const target = act1World.waypoints.find((w) => w.zoneId === targetZoneId);
+      if (target && target.zoneId !== waypoint.zoneId) {
+        hero.group.position.set(target.x + 1.5, 0, target.z);
+        currentZoneId = target.zoneId;
+        combat.despawnFar(hero.group.position.x, hero.group.position.z, 40);
+        spawnedPackIds.clear();
+        lastCombatEvent = `Waypoint: ${zoneById(target.zoneId).name}`;
+      } else {
+        lastCombatEvent = 'Waypoint discovered. Find another to travel.';
+      }
+      audio.play('quest-complete');
+      notifyStateChange();
+      return true;
+    }
+    return false;
+  }
+
   function interact(): boolean {
     audio.unlock();
     if (dialogueNpcId) {
       closeDialogue();
       return true;
     }
+    // Secret puzzles + waypoints share the interact button.
+    if (act1World && interactPuzzleOrWaypoint()) return true;
     const placement = nearestSliceNpc();
     if (!placement) {
       return false;
@@ -1126,26 +1280,27 @@ export function createGameEngine(
   }
 
   function startSliceAt(stage: 'village' | 'bridge' | 'kiba'): void {
+    if (stage === 'bridge') startAtZone('village-outskirts');
+    else if (stage === 'kiba') spawnBossArena('kiba-alpha');
+    else startAtZone('emberfall-village');
+  }
+
+  function startAtZone(zoneId: string): void {
     setAct('act1-forest');
-    if (stage === 'bridge') {
-      hero.group.position.set(SLICE_BRIDGE_SPAWN.x, 0, SLICE_BRIDGE_SPAWN.z);
+    const zone = act1World?.zoneById.get(zoneId as ZoneId);
+    if (zone) {
+      hero.group.position.set(zone.spawn.x, 0, zone.spawn.z);
       hero.group.rotation.y = Math.PI;
-    } else if (stage === 'kiba') {
-      hero.group.position.set(SLICE_ARENA_SPAWN.x, 0, SLICE_ARENA_SPAWN.z);
-      hero.group.rotation.y = Math.PI;
-      triggerKibaFight();
+      currentZoneId = zone.id;
+      visitedZoneIds.add(zone.id);
+      lastCombatEvent = zone.name;
     }
     notifyStateChange();
   }
 
   function triggerKibaFight(): void {
-    if (kibaSpawned || kibaDefeated()) {
-      return;
-    }
-    kibaSpawned = true;
-    combat.spawnBoss('kiba-alpha', KIBA_SPAWN.x, KIBA_SPAWN.z, []);
-    lastCombatEvent = 'Kiba, Alpha of the Hollow Fang';
-    notifyStateChange();
+    const arena = act1World?.bossArenas.find((a) => a.bossId === 'kiba-alpha');
+    triggerBoss('kiba-alpha', arena?.spawnX ?? KIBA_SPAWN.x, arena?.spawnZ ?? KIBA_SPAWN.z);
   }
 
   function bossSnapshot(): EngineStateSnapshot['boss'] {
@@ -1221,14 +1376,23 @@ export function createGameEngine(
 
   function spawnDestructibles(actId: ActId): void {
     activeDestructibles = [];
-    const placements: Array<[DestructibleKind, number, number]> =
-      actId === 'act1-forest'
-        ? SLICE_DESTRUCTIBLES
-        : [
-            ['pot', -2.4, 1.6],
-            ['barrel', 2.6, 2],
-            ['crate', 3.2, -2.2],
-          ];
+    if (actId === 'act1-forest' && act1World) {
+      // World builder already placed props in zone groups; just register.
+      act1World.destructibles.forEach((placement) => {
+        activeDestructibles.push({ prop: placement.prop, brokenAtSeconds: null });
+      });
+      act1World.puzzleProps.forEach((placement) => {
+        if (placement.prop) {
+          activeDestructibles.push({ prop: placement.prop, brokenAtSeconds: null });
+        }
+      });
+      return;
+    }
+    const placements: Array<[DestructibleKind, number, number]> = [
+      ['pot', -2.4, 1.6],
+      ['barrel', 2.6, 2],
+      ['crate', 3.2, -2.2],
+    ];
     placements.forEach(([kind, positionX, positionZ]) => {
       const prop = createDestructible(kind);
       prop.group.position.set(positionX, 0, positionZ);
@@ -1286,6 +1450,16 @@ export function createGameEngine(
             ? 'break-pot'
             : 'break-wood',
         );
+        if (act1World?.puzzleProps.some((prop) => prop.prop === active.prop)) {
+          brokenBarrelCount += 1;
+          lastCombatEvent = `Web-sealed barrel smashed (${brokenBarrelCount}/3)`;
+          if (brokenBarrelCount >= 3 && !solvedPuzzleBossIds.has('widow-of-the-cellar')) {
+            solvedPuzzleBossIds.add('widow-of-the-cellar');
+            lastCombatEvent = 'Something huge unfolds in the dark — the Widow wakes!';
+            const arena = act1World.bossArenas.find((a) => a.bossId === 'widow-of-the-cellar');
+            if (arena) triggerBoss('widow-of-the-cellar', arena.spawnX, arena.spawnZ);
+          }
+        }
         const drop = rollLoot('destructible', progression.level);
         collectDrop(drop, `Smashed ${active.prop.kind}`);
         spawnDropMarker(
@@ -1319,36 +1493,36 @@ export function createGameEngine(
     finisherCinematic = null;
     dialogueNpcId = null;
     if (actId === 'act1-forest') {
-      // Playable slice: village hub -> wolf packs -> bridge -> Kiba.
-      // Re-entering Act 1 resets the slice (packs, boss gate) so it
-      // can be replayed; quest/consequence state persists.
-      sliceHandles = buildAct1Slice(worldGroup);
+      // Full Act 1: one connected world, 10 route zones + 3 secrets.
+      // Packs/bosses stream in by distance; gates open per defeated
+      // gate boss (route progress persists across re-entry/saves).
+      act1World = buildAct1World(worldGroup);
+      sliceHandles = null;
       atmosphere?.dispose();
       atmosphere = createAtmosphere({
-        bounds: { minX: -13, maxX: 13, minZ: -33, maxZ: 26 },
-        lightAnchors: sliceHandles.lightAnchors,
-        shaftAreas: sliceHandles.shaftAreas,
+        bounds: act1World.bounds,
+        lightAnchors: act1World.lightAnchors,
+        shaftAreas: act1World.shaftAreas,
       });
       worldGroup.add(atmosphere.group);
+      spawnedPackIds.clear();
+      spawnedBossIds.clear();
+      visitedZoneIds.clear();
       kibaSpawned = false;
-      routeProgress.defeatedBossIds = routeProgress.defeatedBossIds.filter(
-        (bossId) => bossId !== 'kiba-alpha',
-      );
-      hero.group.position.set(SLICE_SPAWN.x, 0, SLICE_SPAWN.z);
-      hero.group.rotation.y = Math.PI; // face north, toward the village
+      hero.group.position.set(act1World.spawn.x, 0, act1World.spawn.z);
+      hero.group.rotation.y = Math.PI;
       heroDead = false;
       heroHealth = getDerivedStats().maxHealth;
       spawnDestructibles(actId);
-      SLICE_PACKS.forEach((slicePack) => {
-        combat.spawnPack(slicePack.pack, slicePack.centerX, slicePack.centerZ);
-      });
       currentZoneId = 'emberfall-village';
+      visitedZoneIds.add(currentZoneId);
       lastAmbientZoneId = 'emberfall-village';
       audio.setAmbientZone('emberfall-village');
       audio.setMusicMode('town');
       lastCombatEvent = null;
     } else {
       sliceHandles = null;
+      act1World = null;
       atmosphere?.dispose();
       atmosphere = null;
       actScene.buildProps(worldGroup);
@@ -1483,6 +1657,12 @@ export function createGameEngine(
       routeProgress.defeatedBossIds.push(bossId);
     }
     gainXp(boss.experience);
+    if (bossId === 'elderroot') {
+      lastCombatEvent = 'Elderroot falls. "He takes her below, where the dead samurai keep the Gate." Act 1 complete!';
+      audio.play('quest-complete');
+    } else if (boss.kind === 'mini') {
+      lastCombatEvent = `${boss.name} defeated — the way north opens.`;
+    }
     return rollBossLoot(bossId);
   }
 
@@ -1778,15 +1958,13 @@ export function createGameEngine(
       if (startingSword) equipItem(startingSword);
     },
     onFinished: () => {
-      sliceHandles?.npcGroups.forEach((npcGroup) => { npcGroup.visible = true; });
-      sliceHandles?.npcMarkers.forEach((marker) => { marker.visible = true; });
+      act1World?.npcs.forEach((npc) => { npc.group.visible = true; if (npc.marker) npc.marker.visible = true; });
       notifyStateChange();
     },
   });
   function startIntro(startScene = 0, freezeAtProgress?: number): void {
     hero.equip('rightHand', null); // sword is buried until scene 5
-    sliceHandles?.npcGroups.forEach((npcGroup) => { npcGroup.visible = false; });
-    sliceHandles?.npcMarkers.forEach((marker) => { marker.visible = false; });
+    act1World?.npcs.forEach((npc) => { npc.group.visible = false; if (npc.marker) npc.marker.visible = false; });
     introCinematic?.start(startScene, freezeAtProgress);
     notifyStateChange();
   }
@@ -2260,22 +2438,68 @@ export function createGameEngine(
       sprinting,
     );
 
-    if (currentAct?.id === 'act1-forest') {
+    if (currentAct?.id === 'act1-forest' && act1World) {
       const resolved = resolveCircleColliders(
         hero.group.position.x,
         hero.group.position.z,
         0.42,
-        SLICE_COLLIDERS,
+        act1World.colliders,
       );
-      hero.group.position.x = THREE.MathUtils.clamp(resolved.x, SLICE_BOUNDS.minX, SLICE_BOUNDS.maxX);
-      hero.group.position.z = THREE.MathUtils.clamp(resolved.z, SLICE_BOUNDS.minZ, SLICE_BOUNDS.maxZ);
-      // Once Kiba's fight starts the arena gate seals behind the hero.
-      if (kibaSpawned && !kibaDefeated()) {
-        hero.group.position.z = Math.min(hero.group.position.z, KIBA_ARENA_GATE_Z - 0.5);
-      }
-      // Boss trigger: crossing into the arena wakes Kiba.
-      if (!kibaSpawned && hero.group.position.z < KIBA_TRIGGER_Z) {
-        triggerKibaFight();
+      hero.group.position.x = THREE.MathUtils.clamp(resolved.x, act1World.bounds.minX, act1World.bounds.maxX);
+      hero.group.position.z = THREE.MathUtils.clamp(resolved.z, act1World.bounds.minZ, act1World.bounds.maxZ);
+      act1World.update(engineElapsedSeconds, routeProgress.defeatedBossIds);
+      // Lantern puzzle flames expire.
+      litLanternUntil.forEach((until, propId) => {
+        if (until <= engineElapsedSeconds) {
+          litLanternUntil.delete(propId);
+          act1World?.puzzleProps.find((prop) => prop.id === propId)?.setLit?.(false);
+        }
+      });
+      // Streaming + zone tracking, throttled.
+      if (engineElapsedSeconds - lastStreamCheckSeconds > 0.4) {
+        lastStreamCheckSeconds = engineElapsedSeconds;
+        const hx = hero.group.position.x;
+        const hz = hero.group.position.z;
+        act1World.zones.forEach((zone) => {
+          zone.group.visible =
+            Math.hypot(zone.center.x - hx, zone.center.z - hz) < 105;
+        });
+        act1World.packs.forEach((pack) => {
+          if (spawnedPackIds.has(pack.id) || pack.composition.length === 0) return;
+          if (Math.hypot(pack.centerX - hx, pack.centerZ - hz) < 30) {
+            spawnedPackIds.add(pack.id);
+            combat.spawnPack(pack.composition, pack.centerX, pack.centerZ, {
+              eliteCount: Math.random() < 0.18 ? 1 : 0,
+            });
+          }
+        });
+        combat.despawnFar(hx, hz, 55);
+        act1World.bossArenas.forEach((arena) => {
+          const definition = zoneById(arena.zoneId);
+          const isSecret = definition.kind === 'secret';
+          if (isSecret && !solvedPuzzleBossIds.has(arena.bossId)) return;
+          if (Math.hypot(arena.centerX - hx, arena.centerZ - hz) < arena.radiusMeters) {
+            triggerBoss(arena.bossId, arena.spawnX, arena.spawnZ);
+          }
+        });
+        const zoneNow = zoneAtHero();
+        if (zoneNow && zoneNow !== currentZoneId) {
+          currentZoneId = zoneNow;
+          lastCombatEvent = zoneById(zoneNow).name;
+          if (!visitedZoneIds.has(zoneNow)) {
+            visitedZoneIds.add(zoneNow);
+            const slots = zoneById(zoneNow).randomEventSlots;
+            for (let slot = 0; slot < slots; slot += 1) {
+              if (rollRandomEvent()) break;
+            }
+          }
+          notifyStateChange();
+        }
+        act1World.waypoints.forEach((waypoint) => {
+          if (Math.hypot(waypoint.x - hx, waypoint.z - hz) < 4) {
+            discoveredWaypointZoneIds.add(waypoint.zoneId);
+          }
+        });
       }
     } else {
       hero.group.position.x = THREE.MathUtils.clamp(hero.group.position.x, -WORLD_BOUND, WORLD_BOUND);
@@ -2286,9 +2510,9 @@ export function createGameEngine(
     combat.update(deltaSeconds, heroCombatState());
 
     // NPC idle sway, marker bob/spin, face the hero when he is near.
-    if (sliceHandles) {
-      SLICE_NPCS.forEach((placement, npcIndex) => {
-        const figure = sliceHandles?.npcGroups.get(placement.npcId);
+    if (act1World) {
+      act1World.npcs.forEach((placement, npcIndex) => {
+        const figure = placement.group;
         if (figure) {
           const body = figure.getObjectByName('npc-body');
           if (body) {
@@ -2310,7 +2534,7 @@ export function createGameEngine(
             figure.rotation.y += rotationDelta * Math.min(1, deltaSeconds * 5);
           }
         }
-        const marker = sliceHandles?.npcMarkers.get(placement.npcId);
+        const marker = placement.marker;
         if (marker) {
           marker.position.y = 2.35 + Math.sin(flickerTime * 2.4 + npcIndex) * 0.09;
           marker.rotation.y += deltaSeconds * 2.2;
@@ -2345,14 +2569,10 @@ export function createGameEngine(
       audio.setCombatIntensity(bossAgent ? 1 : Math.min(1, aggroCount / 5));
       if (!bossAgent) {
         const inVillage =
-          currentAct?.id === 'act1-forest' && hero.group.position.z > VILLAGE_GATE_Z;
+          currentAct?.id === 'act1-forest' && currentZoneId === 'emberfall-village';
         audio.setMusicMode(aggroCount > 0 ? 'combat' : inVillage ? 'town' : 'exploration');
         const ambientZoneId =
-          currentAct?.id === 'act2-crypt'
-            ? 'act2-crypt'
-            : inVillage
-              ? 'emberfall-village'
-              : 'act1-forest';
+          currentAct?.id === 'act2-crypt' ? 'act2-crypt' : currentZoneId;
         if (ambientZoneId !== lastAmbientZoneId) {
           lastAmbientZoneId = ambientZoneId;
           audio.setAmbientZone(ambientZoneId);
@@ -2648,6 +2868,7 @@ export function createGameEngine(
       setBlocking(held);
     },
     startSliceAt,
+    startAtZone,
     usePotion,
     respawn,
     setPaused: (nextPaused: boolean) => {

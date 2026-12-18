@@ -53,6 +53,14 @@ npm run build      # production build into dist/
 npm run typecheck  # tsc --noEmit
 ```
 
+**Hero model note:** the GitHub snapshot push is text-only, so a fresh
+clone may not contain the binary `public/models/quaternius-animated-human.glb`.
+No manual step is needed — a base64 text copy
+(`public/models/quaternius-animated-human.glb.b64`) ships in the repo and
+the loader (`src/models/characters/cc0-base.ts`) falls back to decoding
+it when the `.glb` fails to load. If you replace the hero model, update
+both files (`base64 -w 76 public/models/quaternius-animated-human.glb > public/models/quaternius-animated-human.glb.b64`).
+
 Controls in the demo scene: WASD / arrow keys move (Shift runs),
 Space attacks, 1-4 trigger skills (combo / whirlwind / dash / slam).
 Attacks and skills smash destructible props (barrels, crates, pots,

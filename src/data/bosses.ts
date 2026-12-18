@@ -1,7 +1,8 @@
 import { LOOT_TABLES, type LootTable } from './loot';
 import type { ZoneId } from './zones';
 
-// Act 1 bosses: 5 gate mini-bosses, 1 final boss, 3 secret bosses.
+// Act 1 bosses: 5 gate mini-bosses + the Howling Hollow den mother,
+// 1 final boss, 3 secret bosses.
 // Each mini-boss gates the next part of the route (data/zones.ts).
 // Stats are tuned for a hero leveling 1 -> ~12 across Act 1 with
 // 6 attribute points per level (data/attributes.ts).
@@ -106,6 +107,44 @@ export const ACT1_BOSSES: BossDefinition[] = [
       rankTitle: 'Captain of the Hollow Fang',
       servesBossId: 'elderroot',
       lieutenantBuffRemoved: 'Pack Howl adds in the grove',
+    },
+  },
+  {
+    id: 'mother-of-fangs',
+    name: 'Mother of Fangs',
+    title: 'Den Mother of the Howling Hollow',
+    kind: 'mini',
+    zoneId: 'howling-hollow',
+    level: 5,
+    maxHealth: 980,
+    damagePerHit: 18,
+    experience: 560,
+    mechanics: [
+      {
+        name: 'Call the Litter',
+        description: 'Howls her pups out of the den bones in swarms; thin them or be nipped apart.',
+        activatesAtHealthFraction: 1,
+      },
+      {
+        name: 'Den Charge',
+        description: 'A full-body charge down the hollow, pups scattering ahead of her.',
+        activatesAtHealthFraction: 0.65,
+      },
+      {
+        name: 'Cornered Mother',
+        description: 'Below 30% HP she stops calling pups and mauls in a frenzy — end it fast.',
+        activatesAtHealthFraction: 0.3,
+      },
+    ],
+    gateReward: 'The hollow is quiet. In the den bones: a child\'s red ribbon, and the trail picks up toward the terraces.',
+    lootTable: bossLootTable('mini', 0.07, ['cape-widow', 'katana-rootfang', 'shield-stag']),
+    modelKey: 'boss-mother-of-fangs',
+    scale: 1.65,
+    rankInfo: {
+      rank: 'captain',
+      rankTitle: 'Captain of the Hollow Den',
+      servesBossId: 'elderroot',
+      lieutenantBuffRemoved: 'Wolf-pup swarms in the grove',
     },
   },
   {

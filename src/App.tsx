@@ -112,7 +112,7 @@ export default function App() {
   const [screen, setScreen] = useState<'main-menu' | 'playing'>(() => {
     const params = new URLSearchParams(window.location.search);
     const deepLink =
-      params.has('slice') ||
+      params.has('slice') || params.has('zone') ||
       params.has('boss') ||
       params.has('pack') ||
       params.has('fx') ||
@@ -214,6 +214,8 @@ export default function App() {
         engine.importSaveState(demoSave.state);
         engine.setPaused(params.has('pause'));
       }
+    } else if (params.get('zone')) {
+      engine.startAtZone(params.get('zone') as string);
     } else if (sliceParam === 'village' || sliceParam === 'bridge' || sliceParam === 'kiba') {
       engine.startSliceAt(sliceParam);
     } else if (bossParam) {

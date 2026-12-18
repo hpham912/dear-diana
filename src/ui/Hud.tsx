@@ -585,13 +585,13 @@ export function Hud({
             {engineState && currentAct === 'act1-forest' && (
               <section className="mt-5 rounded-lg border border-amber-800/50 bg-stone-950/70 px-4 py-3">
                 <p className="text-[10px] font-bold tracking-[0.3em] text-amber-400 uppercase">
-                  {ZONE_BY_STAGE[engineState.sliceStage]}
+                  {engineState.zoneName}
                 </p>
                 <p className="mt-1 text-[10px] font-bold tracking-widest text-stone-400 uppercase">
                   {COPY.questLabel} · {COPY.objectiveLabel}
                 </p>
                 <p className="mt-0.5 text-sm font-semibold text-amber-100">
-                  {OBJECTIVE_BY_STAGE[engineState.sliceStage]}
+                  {engineState.objective}
                 </p>
                 {engineState.sliceStage === 'complete' && (
                   <p className="mt-1 text-[11px] font-black tracking-[0.25em] text-emerald-300 uppercase">

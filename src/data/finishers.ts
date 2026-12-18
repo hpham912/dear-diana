@@ -12,7 +12,11 @@ export type FinisherAnimStyle =
   | 'disarm-execute'
   | 'lantern-shatter'
   | 'burn-bramble'
-  | 'heart-pierce';
+  | 'heart-pierce'
+  | 'den-mother'
+  | 'bell-silence'
+  | 'stag-bow'
+  | 'widow-pierce';
 
 export interface FinisherDefinition {
   bossId: string;
@@ -75,6 +79,46 @@ export const BOSS_FINISHERS: FinisherDefinition[] = [
     animStyle: 'burn-bramble',
     healthThreshold: 0.08,
     durationSeconds: 1.9,
+    slowMoScale: 0.28,
+    cameraPushMeters: 4,
+  },
+  {
+    bossId: 'mother-of-fangs',
+    name: 'Den Mother\'s End',
+    description: 'She lunges for her pups one last time; Renjiro steps inside the bite and ends it cleanly.',
+    animStyle: 'den-mother',
+    healthThreshold: 0.08,
+    durationSeconds: 1.6,
+    slowMoScale: 0.3,
+    cameraPushMeters: 3.5,
+  },
+  {
+    bossId: 'bell-warden',
+    name: 'Silence the Bell',
+    description: 'Katana through the crack in his chest bell — the last toll rolls across the terraces and stops.',
+    animStyle: 'bell-silence',
+    healthThreshold: 0.08,
+    durationSeconds: 1.9,
+    slowMoScale: 0.26,
+    cameraPushMeters: 4,
+  },
+  {
+    bossId: 'white-stag-revenant',
+    name: 'The Stag Bows',
+    description: 'He lowers the great antlers, almost bowing. Renjiro gives the old spirit a clean death.',
+    animStyle: 'stag-bow',
+    healthThreshold: 0.08,
+    durationSeconds: 1.7,
+    slowMoScale: 0.28,
+    cameraPushMeters: 4,
+  },
+  {
+    bossId: 'widow-of-the-cellar',
+    name: 'Widow\'s Pierce',
+    description: 'Up over the fangs, blade down through the hourglass mark. The cellar silk goes still.',
+    animStyle: 'widow-pierce',
+    healthThreshold: 0.08,
+    durationSeconds: 1.8,
     slowMoScale: 0.28,
     cameraPushMeters: 4,
   },
@@ -144,6 +188,86 @@ export const ENEMY_EXECUTIONS: ExecutionDefinition[] = [
     animStyle: 'heart-pierce',
     bonusExperienceMultiplier: 1.5,
     bonusLootChance: 0.25,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'wolf-pup-swarm',
+    name: 'Scatter the Litter',
+    animStyle: 'throat-slash',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.2,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'marsh-spitter',
+    name: 'Throat Sac Pierce',
+    animStyle: 'heart-pierce',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.3,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'deserter-ashigaru',
+    name: 'Disarm & Execute',
+    animStyle: 'disarm-execute',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.3,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'tower-archer',
+    name: 'Silent Execute',
+    animStyle: 'disarm-execute',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.3,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'lantern-wisp',
+    name: 'Snuff the Flame',
+    animStyle: 'lantern-shatter',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.3,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'shrine-acolyte',
+    name: 'Talisman Cut',
+    animStyle: 'disarm-execute',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.3,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'oni-brute',
+    name: 'Gut Split',
+    animStyle: 'belly-split',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.35,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'thorn-hound',
+    name: 'Throat Cut',
+    animStyle: 'throat-slash',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.3,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'root-spawn',
+    name: 'Heartwood Pierce',
+    animStyle: 'heart-pierce',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.3,
+    invulnerabilitySeconds: 0.8,
+  },
+  {
+    enemyId: 'cellar-spiderling',
+    name: 'Pin & Pierce',
+    animStyle: 'heart-pierce',
+    bonusExperienceMultiplier: 1.5,
+    bonusLootChance: 0.2,
     invulnerabilitySeconds: 0.8,
   },
 ];

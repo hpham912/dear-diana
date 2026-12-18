@@ -2,7 +2,14 @@ import * as THREE from 'three';
 import { ball, box, cone, contactShadow, cylinder, limb, spike, taperedBox, torus } from '../helpers';
 import { emissiveMaterial, PALETTE } from '../materials';
 import { createGlowSprite } from '../props/environment';
-import { createElderroot } from './bosses';
+import {
+  createBellWarden,
+  createElderroot,
+  createSpiderParts,
+  createWhiteStag,
+  createWidowOfTheCellar,
+  type BossRigParts,
+} from './bosses';
 
 // Enemy + boss creature models, shared library style: low-poly,
 // flat-shaded, dark palette, glowing eyes, readable silhouettes.
@@ -44,7 +51,9 @@ function finalizeRig(
   const flashMaterials: FlashMaterial[] = [];
   rig.group.traverse((child) => {
     if (child instanceof THREE.Mesh) {
-      const cloned = (child.material as THREE.MeshStandardMaterial).clone();
+      const source = child.material as THREE.MeshStandardMaterial;
+      if (!source || Array.isArray(source) || !source.emissive) return;
+      const cloned = source.clone();
       child.material = cloned;
       flashMaterials.push({
         material: cloned,
@@ -78,14 +87,18 @@ function glowingEyes(
 
 // --- Wolf (gaunt wolf / Kiba) ---------------------------------------
 
-export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
+export function createWolf(
+  options: { alpha?: boolean; mother?: boolean; thorn?: boolean } = {},
+): CreatureRig {
   const alpha = options.alpha ?? false;
+  const mother = options.mother ?? false;
+  const thorn = options.thorn ?? false;
   const group = new THREE.Group();
   const body = new THREE.Group();
   body.position.y = 0.72;
   group.add(body);
 
-  const fur = alpha ? 'clothDark' : 'clothGrey';
+  const fur = mother ? 'furDark' : thorn ? 'barkDark' : alpha ? 'clothDark' : 'clothGrey';
   // Tapered torso, chest deep, hips narrow — gaunt, not cartoon dog.
   const torso = taperedBox(0.52, 0.34, 1.15, 0.8, 0.55, fur, [0, 0, -0.05], 'cloth');
   torso.rotation.x = Math.PI / 2;
@@ -95,12 +108,12 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
   for (let ribIndex = 0; ribIndex < 3; ribIndex += 1) {
     body.add(torus(0.27 - ribIndex * 0.02, 0.013, 'bone', [0, 0, 0.18 - ribIndex * 0.24], 'matte'));
   }
-  const spikeCount = alpha ? 7 : 4;
+  const spikeCount = thorn ? 9 : alpha ? 7 : mother ? 6 : 4;
   for (let spikeIndex = 0; spikeIndex < spikeCount; spikeIndex += 1) {
     const spineSpike = spike(
       alpha ? 0.09 : 0.06,
       alpha ? 0.42 : 0.26,
-      alpha ? 'bone' : 'forestGreenSickly',
+      alpha || thorn ? 'bone' : 'forestGreenSickly',
       [0, 0.34, 0.42 - spikeIndex * 0.17],
       'matte',
     );
@@ -110,7 +123,7 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
   // Glowing green corruption cracks across the flanks (concept
   // signature: black wolves veined with emerald light).
   [-1, 1].forEach((sideSign) => {
-    for (let crackIndex = 0; crackIndex < (alpha ? 5 : 3); crackIndex += 1) {
+    for (let crackIndex = 0; crackIndex < (alpha || mother ? 5 : 3); crackIndex += 1) {
       const crack = box(
         0.02,
         0.035,
@@ -180,6 +193,50 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
       muzzleScar.rotation.z = 0.5;
       head.add(muzzleScar);
     }
+  }
+
+  if (mother) {
+    // Den mother: heavy sagging belly, longer fangs, one milky eye,
+    // torn ear, pup-skull trophies braided into the mane.
+    body.add(ball(0.3, 0.3, 0.52, 'furDark', [0, -0.2, -0.12], 'cloth', 7, 5));
+    body.add(ball(0.34, 0.36, 0.4, 'furDark', [0, 0.04, 0.4], 'cloth', 7, 5));
+    [-1, 1].forEach((sideSign) => {
+      const longFang = cone(0.03, 0.24, 4, 'bone', [0.09 * sideSign, -0.26, 0.5], 'matte');
+      longFang.rotation.x = Math.PI;
+      head.add(longFang);
+      body.add(ball(0.07, 0.08, 0.07, 'bonePale', [0.3 * sideSign, 0.22, 0.5], 'matte', 6, 5));
+      body.add(box(0.02, 0.16, 0.02, 'cordRed', [0.3 * sideSign, 0.08, 0.5], 'cloth'));
+    });
+    const milkyEye = new THREE.Mesh(new THREE.OctahedronGeometry(0.03), emissiveMaterial('bonePale', 0.7));
+    milkyEye.position.set(-0.11, 0.08, 0.26);
+    head.add(milkyEye);
+    const tornEar = cone(0.07, 0.13, 4, 'furDark', [0.16, 0.26, -0.05], 'cloth');
+    tornEar.rotation.z = -0.7;
+    head.add(tornEar);
+  }
+  if (thorn) {
+    // Thorn hound: bark plates grown through the hide, briar vines
+    // wound round the torso, bone thorns at the shoulders.
+    for (let plateIndex = 0; plateIndex < 5; plateIndex += 1) {
+      const plateMesh = taperedBox(0.34 - plateIndex * 0.02, 0.42 - plateIndex * 0.02, 0.3, 0.36, 0.16,
+        plateIndex % 2 ? 'barkMid' : 'barkDark', [0, 0.3, 0.42 - plateIndex * 0.24], 'cloth');
+      plateMesh.rotation.x = 0.35;
+      body.add(plateMesh);
+    }
+    for (let vineIndex = 0; vineIndex < 5; vineIndex += 1) {
+      const vine = torus(0.31 - vineIndex * 0.012, 0.02, vineIndex % 2 ? 'mossDark' : 'forestGreenSickly',
+        [0, 0.02, 0.36 - vineIndex * 0.2], 'cloth');
+      vine.rotation.set(0.3, 0.4 * (vineIndex % 2 ? 1 : -1), vineIndex * 0.25);
+      body.add(vine);
+    }
+    [-1, 1].forEach((sideSign) => {
+      for (let thornIndex = 0; thornIndex < 4; thornIndex += 1) {
+        const shoulderThorn = spike(0.04, 0.3, 'bone',
+          [0.3 * sideSign, 0.26 - thornIndex * 0.11, 0.5 - thornIndex * 0.08], 'matte');
+        shoulderThorn.rotation.z = -0.95 * sideSign;
+        body.add(shoulderThorn);
+      }
+    });
   }
 
   // Tail.
@@ -301,20 +358,20 @@ export function createWolf(options: { alpha?: boolean } = {}): CreatureRig {
     armRight: legs[1],
     legs,
     knees,
-    heightMeters: 1.15,
+    heightMeters: mother ? 1.32 : thorn ? 1.22 : 1.15,
   });
 }
 
 // --- Oni (imp / Goro / Gantetsu) ------------------------------------
 
 export function createOni(
-  options: { bell?: boolean; bramble?: boolean; chief?: boolean } = {},
+  options: { bell?: boolean; bramble?: boolean; chief?: boolean; brute?: boolean } = {},
 ): CreatureRig {
   const group = new THREE.Group();
   const body = new THREE.Group();
   body.position.y = 0.95;
   group.add(body);
-  const skin = options.chief ? 'forestGreen' : 'clothGreenDark';
+  const skin = options.chief ? 'forestGreen' : options.brute ? 'forestGreenDark' : 'clothGreenDark';
 
   // Hunched barrel torso with a belly.
   body.add(taperedBox(0.78, 0.55, 0.6, 0.45, 0.95, skin, [0, 0.1, 0], 'cloth'));
@@ -373,6 +430,22 @@ export function createOni(
     }
   }
 
+  if (options.brute) {
+    // Bramble-gate brute: iron shoulder plate, chain belt, scarred
+    // belly, heavier brow shelf than the imps he bullies.
+    body.add(ball(0.34, 0.2, 0.36, 'ironDark', [-0.48, 0.52, 0], 'metal', 7, 5));
+    body.add(ball(0.3, 0.16, 0.32, 'rustBrown', [0.5, 0.5, 0], 'metal', 7, 5));
+    const chainBelt = torus(0.48, 0.035, 'iron', [0, -0.36, 0.05], 'metal');
+    chainBelt.rotation.x = Math.PI / 2;
+    chainBelt.scale.set(1, 0.85, 1);
+    body.add(chainBelt);
+    for (let scarIndex = 0; scarIndex < 3; scarIndex += 1) {
+      const bellyScar = box(0.015, 0.22, 0.015, 'bonePale', [-0.14 + scarIndex * 0.14, -0.1, 0.55], 'matte');
+      bellyScar.rotation.z = 0.4 - scarIndex * 0.35;
+      body.add(bellyScar);
+    }
+  }
+
   const head = new THREE.Group();
   head.position.set(0, 0.78, 0.08);
   body.add(head);
@@ -417,6 +490,7 @@ export function createOni(
     );
   }
   club.rotation.x = 0.5;
+  if (options.brute) club.scale.setScalar(1.22);
   armRight.children[1].add(club);
 
   // Detail pass 2: belly/skin folds, warts, nose, teeth row, ears,
@@ -980,6 +1054,555 @@ export function createHina(): CreatureRig {
   return finalizeRig({ group, body, head, armLeft, armRight, legs, elbows, heightMeters: 2 });
 }
 
+// --- Wolf pup swarm (three pups, one rig) ----------------------------
+
+export function createWolfPupSwarm(): CreatureRig {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  group.add(body);
+  const pupSpecs: Array<{ x: number; z: number; scale: number; turn: number }> = [
+    { x: 0, z: 0.18, scale: 0.56, turn: 0 },
+    { x: -0.42, z: -0.28, scale: 0.47, turn: 0.35 },
+    { x: 0.44, z: -0.34, scale: 0.5, turn: -0.3 },
+  ];
+  const pups = pupSpecs.map((spec) => {
+    const pup = createWolf();
+    pup.group.position.set(spec.x, 0, spec.z);
+    pup.group.scale.setScalar(spec.scale);
+    pup.group.rotation.y = spec.turn;
+    body.add(pup.group);
+    return pup;
+  });
+  // Starved, not cute: rib rings and green cracks come with the wolf
+  // builder; the swarm reads as one snapping knot at game distance.
+  return finalizeRig({
+    group,
+    body,
+    head: pups[0].head,
+    armLeft: pups[0].armLeft,
+    armRight: pups[0].armRight,
+    legs: pups[0].legs,
+    knees: pups[0].knees,
+    heightMeters: 0.72,
+  });
+}
+
+// --- Marsh spitter (drowned-terrace toad) ----------------------------
+
+export function createMarshSpitter(): CreatureRig {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 0.6;
+  group.add(body);
+  const hide = 'clothGreenDark';
+
+  // Bloated low body, wide hips, reed fins along the spine.
+  body.add(ball(0.48, 0.4, 0.62, hide, [0, 0, -0.08], 'cloth', 8, 6));
+  body.add(ball(0.4, 0.32, 0.36, 'forestGreenSickly', [0, -0.14, 0.3], 'cloth', 7, 5));
+  for (let finIndex = 0; finIndex < 5; finIndex += 1) {
+    const fin = cone(0.09, 0.34 - finIndex * 0.03, 4, 'forestGreenSickly',
+      [0, 0.42 - finIndex * 0.03, 0.28 - finIndex * 0.2], 'cloth');
+    fin.rotation.x = -0.5;
+    fin.scale.z = 0.4;
+    body.add(fin);
+  }
+  // Back warts + glowing acid blisters.
+  [[-0.3, 0.3, -0.3], [0.32, 0.26, -0.12], [-0.36, 0.12, 0.12], [0.28, 0.34, -0.48]].forEach(
+    ([wartX, wartY, wartZ]) => {
+      body.add(ball(0.09, 0.08, 0.09, 'mossDark', [wartX, wartY, wartZ], 'cloth', 6, 5));
+      const blister = new THREE.Mesh(new THREE.OctahedronGeometry(0.04), emissiveMaterial('corruptionGreen', 1.6));
+      blister.position.set(wartX * 0.9, wartY + 0.09, wartZ);
+      body.add(blister);
+    },
+  );
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.16, 0.62);
+  body.add(head);
+  head.add(ball(0.36, 0.24, 0.3, hide, [0, 0, 0], 'cloth', 8, 6));
+  // Wide jaw + throat sac that swells before it spits.
+  head.add(taperedBox(0.5, 0.38, 0.34, 0.24, 0.14, 'forestGreenSickly', [0, -0.18, 0.1], 'cloth'));
+  const throatSac = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), emissiveMaterial('corruptionGreen', 0.85));
+  throatSac.scale.set(0.24, 0.2, 0.24);
+  throatSac.position.set(0, -0.34, 0.12);
+  head.add(throatSac);
+  head.add(box(0.44, 0.035, 0.05, 'capeRedDark', [0, -0.1, 0.3], 'matte'));
+  [-1, 1].forEach((sideSign) => {
+    // Eye stalks with ember eyes, nostril bumps, jaw fangs.
+    head.add(cylinder(0.045, 0.06, 0.2, 5, hide, [0.2 * sideSign, 0.24, 0.02], 'cloth'));
+    const stalkEye = new THREE.Mesh(new THREE.OctahedronGeometry(0.045), emissiveMaterial('emberOrange', 2.2));
+    stalkEye.position.set(0.2 * sideSign, 0.38, 0.04);
+    head.add(stalkEye);
+    head.add(ball(0.045, 0.035, 0.045, 'mossDark', [0.1 * sideSign, 0.06, 0.3], 'cloth', 5, 4));
+    const jawFang = cone(0.025, 0.14, 4, 'bone', [0.2 * sideSign, -0.2, 0.26], 'matte');
+    head.add(jawFang);
+  });
+
+  // Four legs: slim forelimbs, folded muscular hind legs.
+  const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
+  const elbows: THREE.Group[] = [];
+  const makeLeg = (sideSign: number, hind: boolean): THREE.Group => {
+    const hip = new THREE.Group();
+    hip.position.set((hind ? 0.42 : 0.34) * sideSign, -0.22, hind ? -0.42 : 0.38);
+    hip.add(limb(hind ? 0.17 : 0.09, hind ? 0.1 : 0.06, hind ? 0.5 : 0.4, hide,
+      [0.08 * sideSign, -0.18, 0], 'cloth'));
+    const knee = new THREE.Group();
+    knee.position.set(0.12 * sideSign, -0.38, hind ? 0.1 : 0);
+    knee.add(limb(hind ? 0.09 : 0.055, 0.04, 0.34, hide, [0, -0.1, 0.04], 'cloth'));
+    // Webbed foot: flat fan + toe claws.
+    knee.add(ball(0.14, 0.035, 0.18, 'forestGreenSickly', [0.02 * sideSign, -0.26, 0.12], 'cloth', 6, 4));
+    [-0.07, 0, 0.07].forEach((clawX) => {
+      const claw = cone(0.016, 0.1, 4, 'bone', [clawX + 0.02 * sideSign, -0.27, 0.3], 'matte');
+      claw.rotation.x = 1.4;
+      knee.add(claw);
+    });
+    hip.add(knee);
+    body.add(hip);
+    legs.push(hip);
+    knees.push(knee);
+    if (!hind) elbows.push(knee);
+    return hip;
+  };
+  const armLeft = makeLeg(-1, false);
+  const armRight = makeLeg(1, false);
+  makeLeg(-1, true);
+  makeLeg(1, true);
+  // Flat tail fin dragging in the mud.
+  const tailFin = cone(0.2, 0.6, 4, 'forestGreenSickly', [0, -0.22, -0.82], 'cloth');
+  tailFin.rotation.x = -1.85;
+  tailFin.scale.x = 0.45;
+  body.add(tailFin);
+
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, knees, elbows, heightMeters: 1.15 });
+}
+
+// --- Deserter ashigaru / tower archer --------------------------------
+
+export function createAshigaru(options: { archer?: boolean } = {}): CreatureRig {
+  const archer = options.archer ?? false;
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 0.94;
+  group.add(body);
+  const cloth = archer ? 'clothGrey' : 'bannerGreen';
+
+  // Lamellar cuirass: tapered shell + horizontal plate rows.
+  body.add(taperedBox(0.54, 0.4, 0.38, 0.3, 0.72, 'steelDark', [0, 0.14, 0], 'metal'));
+  for (let rowIndex = 0; rowIndex < 4; rowIndex += 1) {
+    body.add(box(0.56 - rowIndex * 0.03, 0.09, 0.4 - rowIndex * 0.02,
+      rowIndex % 2 ? 'steel' : 'steelDark', [0, 0.38 - rowIndex * 0.16, 0], 'metal'));
+    body.add(box(0.5 - rowIndex * 0.03, 0.025, 0.41 - rowIndex * 0.02,
+      'cordRed', [0, 0.31 - rowIndex * 0.16, 0], 'cloth'));
+  }
+  // Hakama skirt + belt + wakizashi at the hip.
+  body.add(taperedBox(0.44, 0.68, 0.36, 0.52, 0.52, cloth, [0, -0.48, 0], 'cloth'));
+  const belt = torus(0.29, 0.045, 'leatherBrown', [0, -0.24, 0], 'cloth');
+  belt.rotation.x = Math.PI / 2;
+  belt.scale.set(1, 0.8, 1);
+  body.add(belt);
+  const wakizashi = new THREE.Group();
+  wakizashi.position.set(-0.3, -0.26, 0.1);
+  wakizashi.rotation.z = 1.15;
+  wakizashi.add(cylinder(0.028, 0.028, 0.2, 5, 'leatherDark', [0, 0.32, 0], 'matte'));
+  wakizashi.add(cylinder(0.035, 0.04, 0.5, 6, 'ironDark', [0, 0, 0], 'metal'));
+  body.add(wakizashi);
+  // Layered sode shoulder plates.
+  [-1, 1].forEach((sideSign) => {
+    for (let layerIndex = 0; layerIndex < 3; layerIndex += 1) {
+      body.add(taperedBox(0.06, 0.07, 0.36 - layerIndex * 0.03, 0.38 - layerIndex * 0.03, 0.1,
+        layerIndex % 2 ? 'steelDark' : 'steel',
+        [(0.38 + layerIndex * 0.02) * sideSign, 0.38 - layerIndex * 0.11, 0], 'metal'));
+    }
+  });
+  if (archer) {
+    // Quiver on the back with fletched arrows.
+    const quiver = cylinder(0.09, 0.11, 0.62, 7, 'leatherBrown', [0.16, 0.32, -0.3], 'cloth');
+    quiver.rotation.z = 0.35;
+    body.add(quiver);
+    for (let arrowIndex = 0; arrowIndex < 4; arrowIndex += 1) {
+      const shaft = cylinder(0.01, 0.01, 0.5, 4, 'wood', [0.02 + arrowIndex * 0.05, 0.78, -0.3], 'matte');
+      shaft.rotation.z = 0.35;
+      body.add(shaft);
+      body.add(box(0.015, 0.12, 0.07, 'bone', [-0.06 + arrowIndex * 0.05, 0.98, -0.3], 'cloth'));
+    }
+  }
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.74, 0);
+  body.add(head);
+  head.add(ball(0.2, 0.24, 0.21, 'skinShadow', [0, 0, 0], 'cloth', 8, 6));
+  head.add(box(0.26, 0.12, 0.08, 'hairBlack', [0, -0.13, 0.16], 'cloth')); // beard shadow
+  glowingEyes(head, 0.075, 0.03, 0.2, 'emberOrange', 0.03);
+  if (archer) {
+    // Headband + topknot: he needs to see to shoot.
+    const headband = torus(0.21, 0.035, 'cordRed', [0, 0.12, 0], 'cloth');
+    headband.rotation.x = Math.PI / 2 - 0.15;
+    head.add(headband);
+    head.add(ball(0.07, 0.09, 0.07, 'hairBlack', [0, 0.3, -0.04], 'cloth', 6, 5));
+    [-1, 1].forEach((sideSign) => {
+      const bandTail = box(0.05, 0.3, 0.015, 'cordRed', [0.1 * sideSign, -0.05, -0.22], 'cloth');
+      bandTail.rotation.x = 0.2;
+      head.add(bandTail);
+    });
+  } else {
+    // Jingasa war hat, dented, with a chin cord.
+    head.add(cylinder(0.06, 0.42, 0.2, 9, 'ironDark', [0, 0.24, 0], 'metal'));
+    head.add(ball(0.09, 0.07, 0.09, 'steelDark', [0, 0.36, 0], 'metal', 6, 5));
+    head.add(box(0.02, 0.24, 0.02, 'cordRed', [0.14, 0.02, 0.12], 'cloth'));
+  }
+
+  const elbows: THREE.Group[] = [];
+  const makeArm = (sideSign: number): THREE.Group => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(0.34 * sideSign, 0.42, 0);
+    shoulder.add(limb(0.11, 0.08, 0.5, cloth, [0.05 * sideSign, -0.24, 0], 'cloth'));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.07 * sideSign, -0.46, 0.03);
+    elbow.add(limb(0.08, 0.06, 0.44, 'steelDark', [0.02 * sideSign, -0.18, 0.02], 'metal'));
+    elbow.add(ball(0.055, 0.07, 0.06, 'skinShadow', [0.02 * sideSign, -0.42, 0.03], 'matte', 6, 5));
+    shoulder.add(elbow);
+    elbows.push(elbow);
+    shoulder.rotation.z = 0.24 * sideSign;
+    body.add(shoulder);
+    return shoulder;
+  };
+  const armLeft = makeArm(-1);
+  const armRight = makeArm(1);
+  if (archer) {
+    // Tall asymmetric yumi in the left hand, arrow nocked.
+    const bow = new THREE.Group();
+    bow.position.set(-0.02, -0.42, 0.06);
+    const bowArc = torus(0.62, 0.024, 'woodDark', [0, 0.18, 0], 'matte', Math.PI * 1.05);
+    bowArc.rotation.z = Math.PI * 0.98;
+    bow.add(bowArc);
+    bow.add(cylinder(0.006, 0.006, 1.24, 3, 'bonePale', [0.1, 0.18, 0], 'cloth'));
+    const arrow = cylinder(0.009, 0.009, 0.72, 4, 'wood', [0.1, 0.18, 0.2], 'matte');
+    arrow.rotation.x = Math.PI / 2;
+    bow.add(arrow);
+    const arrowHead = spike(0.03, 0.12, 'steelLight', [0.1, 0.18, 0.6], 'polished');
+    arrowHead.rotation.x = Math.PI / 2;
+    bow.add(arrowHead);
+    bow.rotation.x = 0.25;
+    elbows[0].add(bow);
+  } else {
+    // Long yari held across both hands, leaf blade forward.
+    const yari = new THREE.Group();
+    yari.position.set(0.02, -0.4, 0.08);
+    yari.add(cylinder(0.026, 0.03, 2.1, 6, 'woodDark', [0, 0.55, 0], 'matte'));
+    const yariBlade = spike(0.055, 0.5, 'steelLight', [0, 1.82, 0], 'polished');
+    yari.add(yariBlade);
+    yari.add(torus(0.045, 0.014, 'cordRed', [0, 1.52, 0], 'cloth'));
+    yari.rotation.x = 1.25;
+    yari.rotation.z = -0.18;
+    elbows[1].add(yari);
+  }
+
+  const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
+  [-1, 1].forEach((sideSign) => {
+    const hip = new THREE.Group();
+    hip.position.set(0.17 * sideSign, -0.62, 0);
+    hip.add(limb(0.13, 0.09, 0.46, cloth, [0, -0.22, 0], 'cloth'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.44, 0);
+    knee.add(limb(0.09, 0.07, 0.42, 'clothGrey', [0, -0.18, 0], 'cloth'));
+    knee.add(box(0.13, 0.08, 0.26, 'leatherDark', [0, -0.4, 0.05], 'matte'));
+    hip.add(knee);
+    body.add(hip);
+    legs.push(hip);
+    knees.push(knee);
+  });
+
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, knees, elbows, heightMeters: 1.88 });
+}
+
+// --- Lantern wisp (possessed shrine lantern) -------------------------
+
+export function createLanternWisp(): CreatureRig {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 1.02;
+  group.add(body);
+
+  // Stone lantern body: base, fire box with corner posts, glowing core.
+  body.add(cylinder(0.3, 0.38, 0.16, 8, 'stoneDark', [0, -0.42, 0], 'matte'));
+  body.add(cylinder(0.16, 0.2, 0.3, 7, 'stone', [0, -0.22, 0], 'matte'));
+  body.add(box(0.52, 0.08, 0.52, 'stoneDark', [0, -0.04, 0], 'matte'));
+  [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]].forEach(([postX, postZ]) => {
+    body.add(box(0.09, 0.44, 0.09, 'stone', [postX, 0.22, postZ], 'matte'));
+  });
+  const flameCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.19), emissiveMaterial('corruptionGreen', 2.4));
+  flameCore.position.set(0, 0.22, 0);
+  body.add(flameCore);
+  const flameInner = new THREE.Mesh(new THREE.OctahedronGeometry(0.1), emissiveMaterial('emberGlow', 2.2));
+  flameInner.position.set(0, 0.22, 0);
+  body.add(flameInner);
+  // Eyes in the fire box front — the flame is looking at you.
+  glowingEyes(body, 0.09, 0.28, 0.24, 'emberOrange', 0.04);
+  // Cracked stone + moss + hanging talisman papers.
+  body.add(box(0.03, 0.3, 0.03, 'hairBlack', [0.2, -0.2, 0.16], 'matte'));
+  body.add(ball(0.16, 0.09, 0.13, 'mossDark', [-0.24, -0.36, 0.18], 'cloth', 6, 4));
+  [-1, 1].forEach((sideSign) => {
+    const talisman = box(0.11, 0.34, 0.015, 'bone', [0.3 * sideSign, -0.18, 0.1], 'cloth');
+    talisman.rotation.z = 0.14 * sideSign;
+    body.add(talisman);
+    body.add(box(0.05, 0.14, 0.02, 'bloodRed', [0.3 * sideSign, -0.14, 0.11], 'cloth'));
+  });
+  // Spirit flame tail instead of legs.
+  for (let flameIndex = 0; flameIndex < 3; flameIndex += 1) {
+    const tailFlame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.13 - flameIndex * 0.03, 0.42, 6),
+      emissiveMaterial(flameIndex % 2 ? 'emberGlow' : 'corruptionGreen', 1.8),
+    );
+    tailFlame.position.set((flameIndex - 1) * 0.12, -0.72 - flameIndex * 0.06, 0);
+    tailFlame.rotation.x = Math.PI;
+    body.add(tailFlame);
+  }
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.46, 0);
+  body.add(head);
+  head.add(box(0.56, 0.08, 0.56, 'stoneDark', [0, 0, 0], 'matte'));
+  const roof = cone(0.52, 0.34, 4, 'stone', [0, 0.22, 0], 'matte');
+  roof.rotation.y = Math.PI / 4;
+  head.add(roof);
+  head.add(ball(0.09, 0.11, 0.09, 'stoneDark', [0, 0.46, 0], 'matte', 6, 5));
+  const jewel = new THREE.Mesh(new THREE.OctahedronGeometry(0.05), emissiveMaterial('corruptionGreen', 2));
+  jewel.position.set(0, 0.6, 0);
+  head.add(jewel);
+
+  // Stubby stone arms with flame hands.
+  const elbows: THREE.Group[] = [];
+  const makeArm = (sideSign: number): THREE.Group => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(0.3 * sideSign, 0.3, 0);
+    shoulder.add(limb(0.07, 0.05, 0.36, 'stone', [0.08 * sideSign, -0.16, 0], 'matte'));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.12 * sideSign, -0.32, 0.02);
+    const flameHand = new THREE.Mesh(new THREE.OctahedronGeometry(0.09), emissiveMaterial('corruptionGreen', 2.1));
+    flameHand.position.set(0.03 * sideSign, -0.12, 0.02);
+    elbow.add(flameHand);
+    shoulder.add(elbow);
+    elbows.push(elbow);
+    shoulder.rotation.z = 0.5 * sideSign;
+    body.add(shoulder);
+    return shoulder;
+  };
+  const armLeft = makeArm(-1);
+  const armRight = makeArm(1);
+  const legs: THREE.Group[] = [];
+  [-1, 1].forEach((sideSign) => {
+    const hip = new THREE.Group();
+    hip.position.set(0.14 * sideSign, -0.5, 0);
+    body.add(hip);
+    legs.push(hip);
+  });
+
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, elbows, heightMeters: 1.75 });
+}
+
+// --- Shrine acolyte ---------------------------------------------------
+
+export function createShrineAcolyte(): CreatureRig {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 0.96;
+  group.add(body);
+
+  // Layered robe: grey outer, bone inner collar, red cord belt.
+  body.add(taperedBox(0.46, 0.82, 0.4, 0.74, 1.2, 'clothGrey', [0, -0.3, 0], 'cloth'));
+  body.add(taperedBox(0.5, 0.36, 0.38, 0.3, 0.62, 'clothDark', [0, 0.3, 0], 'cloth'));
+  [-1, 1].forEach((sideSign) => {
+    const collar = box(0.06, 0.36, 0.02, 'bone', [0.08 * sideSign, 0.42, 0.2], 'cloth');
+    collar.rotation.z = 0.42 * sideSign;
+    body.add(collar);
+  });
+  const cordBelt = torus(0.3, 0.04, 'cordRed', [0, 0.02, 0], 'cloth');
+  cordBelt.rotation.x = Math.PI / 2;
+  cordBelt.scale.set(1, 0.82, 1);
+  body.add(cordBelt);
+  // Talisman papers pinned down the robe front.
+  for (let paperIndex = 0; paperIndex < 3; paperIndex += 1) {
+    const paper = box(0.12, 0.3, 0.015, 'bone', [-0.14 + paperIndex * 0.14, -0.34 - (paperIndex % 2) * 0.1, 0.34], 'cloth');
+    paper.rotation.z = (paperIndex - 1) * 0.12;
+    body.add(paper);
+    body.add(box(0.05, 0.16, 0.02, 'bloodRed', [-0.14 + paperIndex * 0.14, -0.3 - (paperIndex % 2) * 0.1, 0.35], 'cloth'));
+  }
+  // Prayer beads looped at the chest.
+  for (let beadIndex = 0; beadIndex < 9; beadIndex += 1) {
+    const angle = (beadIndex / 8 - 0.5) * 1.9;
+    body.add(ball(0.032, 0.032, 0.032, 'leatherDark',
+      [Math.sin(angle) * 0.24, 0.34 - Math.cos(angle) * 0.16, 0.22], 'matte', 5, 4));
+  }
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.82, 0);
+  body.add(head);
+  head.add(ball(0.2, 0.24, 0.21, 'skinPale', [0, 0, 0], 'cloth', 8, 6));
+  // Pale ritual mask with dark eye slits over glowing eyes.
+  head.add(ball(0.17, 0.21, 0.08, 'bone', [0, 0.01, 0.15], 'matte', 8, 6));
+  glowingEyes(head, 0.07, 0.05, 0.23, 'emeraldBright', 0.032);
+  head.add(box(0.05, 0.015, 0.02, 'bloodRed', [0, -0.1, 0.23], 'matte'));
+  // Tall eboshi hat, slightly bent, with a gold crest pin.
+  const eboshi = cone(0.16, 0.62, 7, 'hairBlack', [0, 0.48, -0.04], 'cloth');
+  eboshi.rotation.x = -0.18;
+  head.add(eboshi);
+  head.add(cylinder(0.2, 0.22, 0.1, 8, 'hairBlack', [0, 0.2, 0], 'cloth'));
+  head.add(ball(0.035, 0.035, 0.035, 'goldBright', [0, 0.26, 0.2], 'metal', 6, 5));
+  // Long hair sheet behind.
+  head.add(taperedBox(0.28, 0.38, 0.08, 0.1, 0.8, 'hairBlack', [0, -0.34, -0.19], 'cloth'));
+
+  const elbows: THREE.Group[] = [];
+  const makeArm = (sideSign: number): THREE.Group => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(0.3 * sideSign, 0.5, 0);
+    shoulder.add(taperedBox(0.2, 0.32, 0.22, 0.34, 0.6, 'clothGrey', [0.08 * sideSign, -0.28, 0], 'cloth'));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.09 * sideSign, -0.54, 0.02);
+    elbow.add(limb(0.06, 0.045, 0.4, 'skinPale', [0.01 * sideSign, -0.14, 0.01], 'cloth'));
+    shoulder.add(elbow);
+    elbows.push(elbow);
+    shoulder.rotation.z = 0.38 * sideSign;
+    body.add(shoulder);
+    return shoulder;
+  };
+  const armLeft = makeArm(-1);
+  const armRight = makeArm(1);
+  // Gohei staff: wooden wand with zigzag paper streamers.
+  const gohei = new THREE.Group();
+  gohei.position.set(0.01, -0.28, 0.03);
+  gohei.add(cylinder(0.026, 0.026, 1.45, 5, 'woodDark', [0, 0.42, 0], 'matte'));
+  for (let streamerIndex = 0; streamerIndex < 4; streamerIndex += 1) {
+    [-1, 1].forEach((sideSign) => {
+      const streamer = box(0.16, 0.09, 0.015, 'bone',
+        [0.1 * sideSign, 1.02 - streamerIndex * 0.16, 0], 'cloth');
+      streamer.rotation.z = (streamerIndex % 2 ? -0.5 : 0.5) * sideSign;
+      gohei.add(streamer);
+    });
+  }
+  const goheiGlow = new THREE.Mesh(new THREE.OctahedronGeometry(0.06), emissiveMaterial('corruptionGreen', 2));
+  goheiGlow.position.set(0, 1.22, 0);
+  gohei.add(goheiGlow);
+  elbows[1].add(gohei);
+  const legs: THREE.Group[] = [];
+  [-1, 1].forEach((sideSign) => {
+    const hip = new THREE.Group();
+    hip.position.set(0.16 * sideSign, -0.72, 0);
+    body.add(hip);
+    legs.push(hip);
+  });
+
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, elbows, heightMeters: 2.05 });
+}
+
+// --- Root spawn (Elderroot's shed children) --------------------------
+
+export function createRootSpawn(): CreatureRig {
+  const group = new THREE.Group();
+  const body = new THREE.Group();
+  body.position.y = 0.92;
+  body.rotation.x = 0.14;
+  group.add(body);
+
+  // Gnarled trunk torso with bark ridges and a glowing seed core.
+  body.add(cylinder(0.26, 0.42, 0.95, 8, 'barkDark', [0, 0, 0], 'cloth'));
+  for (let ridgeIndex = 0; ridgeIndex < 8; ridgeIndex += 1) {
+    const angle = (ridgeIndex / 8) * Math.PI * 2;
+    const ridge = taperedBox(0.06, 0.1, 0.05, 0.07, 0.85, ridgeIndex % 2 ? 'barkMid' : 'barkDark',
+      [Math.sin(angle) * 0.34, 0, Math.cos(angle) * 0.34], 'cloth');
+    ridge.rotation.y = angle;
+    body.add(ridge);
+  }
+  const seedCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.11), emissiveMaterial('corruptionGreen', 1.9));
+  seedCore.position.set(0, 0.05, 0.36);
+  body.add(seedCore);
+  // Back branch spikes + moss clumps + hanging moss.
+  for (let spikeIndex = 0; spikeIndex < 4; spikeIndex += 1) {
+    const backSpike = spike(0.06, 0.5 - spikeIndex * 0.06, 'barkMid',
+      [(spikeIndex % 2 ? 0.14 : -0.14), 0.42 - spikeIndex * 0.16, -0.3], 'cloth');
+    backSpike.rotation.x = -0.8;
+    body.add(backSpike);
+  }
+  [[-0.3, 0.36, 0.18], [0.32, -0.05, 0.2], [-0.26, -0.34, 0.24]].forEach(([mossX, mossY, mossZ]) => {
+    body.add(ball(0.15, 0.1, 0.12, 'mossDark', [mossX, mossY, mossZ], 'cloth', 6, 4));
+    body.add(cylinder(0.018, 0.035, 0.4, 4, 'forestGreenSickly', [mossX, mossY - 0.26, mossZ], 'cloth'));
+  });
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.68, 0.06);
+  body.add(head);
+  head.add(cylinder(0.2, 0.27, 0.42, 7, 'barkDark', [0, 0, 0], 'cloth'));
+  head.add(ball(0.15, 0.18, 0.08, 'clothDark', [0, -0.02, 0.2], 'cloth', 7, 5));
+  glowingEyes(head, 0.09, 0.1, 0.26, 'emeraldBright', 0.04);
+  [-0.09, -0.03, 0.03, 0.09].forEach((toothX) => {
+    const rootTooth = cone(0.025, 0.15, 4, 'bone', [toothX, -0.14, 0.27], 'matte');
+    rootTooth.rotation.x = Math.PI;
+    head.add(rootTooth);
+  });
+  // Twig crown.
+  for (let twigIndex = 0; twigIndex < 5; twigIndex += 1) {
+    const angle = (twigIndex / 5) * Math.PI * 2;
+    const twig = cylinder(0.012, 0.035, 0.55, 4, 'barkMid',
+      [Math.sin(angle) * 0.16, 0.42, Math.cos(angle) * 0.16], 'cloth');
+    twig.rotation.z = Math.sin(angle) * 0.65;
+    twig.rotation.x = -Math.cos(angle) * 0.65;
+    head.add(twig);
+  }
+
+  // Over-long branch arms with root-claw fingers.
+  const elbows: THREE.Group[] = [];
+  const makeArm = (sideSign: number): THREE.Group => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(0.34 * sideSign, 0.38, 0);
+    shoulder.add(limb(0.1, 0.07, 0.62, 'barkDark', [0.08 * sideSign, -0.3, 0], 'cloth'));
+    const elbow = new THREE.Group();
+    elbow.position.set(0.12 * sideSign, -0.6, 0.02);
+    elbow.add(limb(0.065, 0.045, 0.58, 'barkMid', [0.02 * sideSign, -0.26, 0.02], 'cloth'));
+    for (let fingerIndex = 0; fingerIndex < 3; fingerIndex += 1) {
+      const finger = cone(0.028, 0.3, 4, 'barkDark',
+        [(0.02 + (fingerIndex - 1) * 0.07) * sideSign, -0.66, 0.06], 'cloth');
+      finger.rotation.x = Math.PI - 0.3;
+      elbow.add(finger);
+    }
+    shoulder.add(elbow);
+    elbows.push(elbow);
+    shoulder.rotation.z = 0.34 * sideSign;
+    body.add(shoulder);
+    return shoulder;
+  };
+  const armLeft = makeArm(-1);
+  const armRight = makeArm(1);
+
+  // Root legs ending in splayed root toes.
+  const legs: THREE.Group[] = [];
+  const knees: THREE.Group[] = [];
+  [-1, 1].forEach((sideSign) => {
+    const hip = new THREE.Group();
+    hip.position.set(0.2 * sideSign, -0.46, 0);
+    hip.add(limb(0.13, 0.09, 0.44, 'barkDark', [0, -0.2, 0], 'cloth'));
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.42, 0);
+    knee.add(limb(0.085, 0.06, 0.4, 'barkMid', [0, -0.16, 0], 'cloth'));
+    [-0.09, 0, 0.09].forEach((toeX) => {
+      const toe = cone(0.035, 0.3, 4, 'barkDark', [toeX, -0.4, 0.12], 'cloth');
+      toe.rotation.x = 1.25;
+      knee.add(toe);
+    });
+    hip.add(knee);
+    body.add(hip);
+    legs.push(hip);
+    knees.push(knee);
+  });
+
+  return finalizeRig({ group, body, head, armLeft, armRight, legs, knees, elbows, heightMeters: 1.95 });
+}
+
+// Boss rig parts (bosses.ts) -> full creature rig with hit-flash.
+function wrapBossParts(parts: BossRigParts): CreatureRig {
+  return finalizeRig({ ...parts });
+}
+
 // --- Factories by model key (data/enemies.ts + data/bosses.ts) -------
 
 export function createCreatureModel(modelKey: string): CreatureRig {
@@ -1002,6 +1625,34 @@ export function createCreatureModel(modelKey: string): CreatureRig {
       return createGhoul();
     case 'boss-hina':
       return createHina();
+    case 'enemy-wolf-pup-swarm':
+      return createWolfPupSwarm();
+    case 'boss-mother-of-fangs':
+      return createWolf({ mother: true });
+    case 'enemy-thorn-hound':
+      return createWolf({ thorn: true });
+    case 'enemy-marsh-spitter':
+      return createMarshSpitter();
+    case 'enemy-ashigaru':
+      return createAshigaru();
+    case 'enemy-tower-archer':
+      return createAshigaru({ archer: true });
+    case 'enemy-lantern-wisp':
+      return createLanternWisp();
+    case 'enemy-shrine-acolyte':
+      return createShrineAcolyte();
+    case 'enemy-oni-brute':
+      return createOni({ brute: true });
+    case 'enemy-root-spawn':
+      return createRootSpawn();
+    case 'enemy-cellar-spiderling':
+      return wrapBossParts(createSpiderParts());
+    case 'boss-bell-warden':
+      return wrapBossParts(createBellWarden());
+    case 'boss-white-stag':
+      return wrapBossParts(createWhiteStag());
+    case 'boss-widow':
+      return wrapBossParts(createWidowOfTheCellar());
     case 'boss-elderroot': {
       const elderrootGroup = createElderroot();
       const body = new THREE.Group();

@@ -219,15 +219,22 @@ feeds derived stats.
   breaks roll loot, spawn a drop marker, update HUD.
 - Skill cooldowns scale with Spirit; move speed scales with Dexterity.
 
-## Not yet built (next steps)
+## Built status (2026-12-17, full Act 1)
 
-- Enemy/boss AI + combat loop (boss mechanics above are design + data;
-  only Elderroot has a model so far).
-- Zone geometry/loading per route zone (current scene is one clearing
-  per act), waypoint travel, puzzle interactables (bells, lanterns).
-- Inventory/character screen UI, item pickup labels on the ground,
-  save persistence.
-- Legendary special-effect gameplay hooks (effects are data/text now).
+- All 10 route zones + 3 secret zones in one connected northbound
+  world (`src/acts/act1-forest/act1-world.ts`), packs/bosses stream
+  in by distance, gates open when their captain dies, waypoints
+  travel village <-> discovered, secret puzzles playable (bell
+  order small/large/medium, 4 lanterns in 20s, 3 web barrels).
+- All zone enemy types + captains + Mother of Fangs + 3 secret
+  bosses have data, movesets, models, finishers. Elderroot ending
+  gives the Act 2 tomb hook. Random events roll on first zone
+  entry; village NPCs/quests/vendors interactable; objective +
+  zone name in pause menu. Deep link: `?zone=<zone-id>`.
+- Still gaps: legendary special-effect gameplay hooks are
+  data/text; town NPC routines/quest lines beyond accept-stage
+  are data-driven but not fully staged in-world; balance/feel
+  needs phone playtest (2-3h pacing is design math, not measured).
 
 ---
 

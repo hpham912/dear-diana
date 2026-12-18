@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { FinisherAnimStyle } from '../../data/finishers';
 import type {
   ComboAnimId,
@@ -929,7 +929,29 @@ export function createCc0HeroRig(): HeroRig {
   }
 
   const loader = new GLTFLoader();
-  void loader.loadAsync('/models/quaternius-animated-human.glb').then((gltf) => {
+  // The GitHub snapshot push is text-only, so a fresh clone may lack
+  // the binary GLB. A base64 text copy ships next to it in the repo
+  // (public/models/quaternius-animated-human.glb.b64): try the GLB
+  // first (identical behavior when present), and only on failure
+  // fetch + decode the .b64 and parse the bytes directly.
+  async function loadHeroGltf(): Promise<GLTF> {
+    try {
+      return await loader.loadAsync('/models/quaternius-animated-human.glb');
+    } catch {
+      const response = await fetch('/models/quaternius-animated-human.glb.b64');
+      if (!response.ok) {
+        throw new Error(`Hero model fallback fetch failed: ${response.status}`);
+      }
+      const base64Text = (await response.text()).replace(/\s+/g, '');
+      const binaryText = atob(base64Text);
+      const modelBytes = new Uint8Array(binaryText.length);
+      for (let byteIndex = 0; byteIndex < binaryText.length; byteIndex += 1) {
+        modelBytes[byteIndex] = binaryText.charCodeAt(byteIndex);
+      }
+      return loader.parseAsync(modelBytes.buffer, '/models/');
+    }
+  }
+  void loadHeroGltf().then((gltf) => {
     const model = gltf.scene;
     model.scale.set(MODEL_SCALE*0.88, MODEL_SCALE*1.07, MODEL_SCALE*0.92);
     facingGroup.add(model);
@@ -1387,6 +1409,10 @@ export function createCc0HeroRig(): HeroRig {
         'lantern-shatter': 'overhead-crush',
         'burn-bramble': 'spin-slash',
         'heart-pierce': 'piercing-thrust',
+        'den-mother': 'cross-slash',
+        'bell-silence': 'piercing-thrust',
+        'stag-bow': 'diag-cut',
+        'widow-pierce': 'overhead-crush',
       };
       return startAction('finisher', Math.max(0.6, durationSeconds), comboByStyle[style], 0xffd76a);
     },

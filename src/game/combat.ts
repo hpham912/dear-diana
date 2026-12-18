@@ -176,6 +176,7 @@ export interface CombatSystem {
   spawnBoss(bossId: string, x: number, z: number, lieutenantBuffs: string[]): void;
   spawnAmbush(enemyId: string, count: number, heroX: number, heroZ: number): void;
   clear(): void;
+  despawnFar(x: number, z: number, radiusMeters: number): void;
   update(deltaSeconds: number, hero: HeroCombatState): void;
   heroStrike(options: HeroStrikeOptions): HeroStrikeResult;
   getAgents(): Agent[];
@@ -601,6 +602,19 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
       beamAgentId = null;
     }
     finisherReadyAgentId = null;
+  }
+
+  // Remove non-boss agents far from the hero (full Act 1 streams packs
+  // in/out by distance so 84 packs never all live at once on a phone).
+  function despawnFar(x: number, z: number, radiusMeters: number): void {
+    entities.forEach((entity, agentId) => {
+      if (entity.agent.isBoss) return;
+      if (Math.hypot(entity.agent.x - x, entity.agent.z - z) > radiusMeters) {
+        scene.remove(entity.rig.group);
+        removeTelegraph(agentId);
+        entities.delete(agentId);
+      }
+    });
   }
 
   // --- Telegraphs -----------------------------------------------------
@@ -1927,6 +1941,7 @@ export function createCombatSystem(scene: THREE.Scene, hooks: CombatHooks): Comb
     spawnBoss,
     spawnAmbush,
     clear,
+    despawnFar,
     update,
     heroStrike,
     getAgents: () => [...entities.values()].map((entity) => entity.agent),
