@@ -110,7 +110,7 @@ import {
 } from './minimap';
 import type { RouteProgress } from '../data/zones';
 import {
-  createCc0HeroRig,
+  createHeroV2,
   createDestructible,
   createEquipmentModel,
   updateDestructibleShards,
@@ -392,8 +392,8 @@ export function createGameEngine(
   const worldGroup = new THREE.Group();
   scene.add(worldGroup);
 
-  // CC0 human base Renjiro (Hoang approved body + outfit match).
-  const hero: HeroRig = createCc0HeroRig();
+  // Gemini hero v2 Renjiro (Hoang picked v2 as-is from Tempgame).
+  const hero: HeroRig = createHeroV2();
   scene.add(hero.group);
 
   // --- Progression / loot state ---

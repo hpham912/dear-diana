@@ -53,13 +53,17 @@ npm run build      # production build into dist/
 npm run typecheck  # tsc --noEmit
 ```
 
-**Hero model note:** the GitHub snapshot push is text-only, so a fresh
-clone may not contain the binary `public/models/quaternius-animated-human.glb`.
-No manual step is needed — a base64 text copy
-(`public/models/quaternius-animated-human.glb.b64`) ships in the repo and
-the loader (`src/models/characters/cc0-base.ts`) falls back to decoding
-it when the `.glb` fails to load. If you replace the hero model, update
-both files (`base64 -w 76 public/models/quaternius-animated-human.glb > public/models/quaternius-animated-human.glb.b64`).
+**Hero model:** Renjiro is the procedural hero v2
+(`src/models/characters/hero-v2.ts`, picked as-is from the Tempgame
+prototype) — no GLB or manual asset step needed. Viewer:
+`screenshot.html?view=v2`. The older CC0 human rig
+(`src/models/characters/cc0-base.ts`) remains in the library; its
+`.glb.b64` fallback still ships for that rig.
+
+**Google AI Studio:** import this repo from GitHub and run/publish —
+no manual steps. Install is `npm install --legacy-peer-deps`, dev is
+`npm run dev`, production is `npm run build` (output `dist/`). The app
+opens on the main menu (Continue / New Game / Load Game / Options).
 
 Controls in the demo scene: WASD / arrow keys move (Shift runs),
 Space attacks, 1-4 trigger skills (combo / whirlwind / dash / slam).

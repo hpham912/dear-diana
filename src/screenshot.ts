@@ -15,9 +15,10 @@ import {
   updateDestructibleShards,
   type DestructibleKind,
 } from './models';
+import { mountHeroV2Viewer } from './v2-viewer';
 
 // Screenshot harness: frames the hero large for concept-approval shots.
-// Usage: screenshot.html?view=front|three-quarter|back|endgame|destructibles|boss-arena
+// Usage: screenshot.html?view=v2|front|three-quarter|back|endgame|destructibles|boss-arena
 // Same lighting rig as the game engine (cool moon key, warm torch side
 // accent, green rim) so approval shots match in-game rendering.
 
@@ -26,6 +27,9 @@ const view = params.get('view') ?? 'front';
 const isEndgame = view === 'endgame';
 
 const container = document.getElementById('stage') as HTMLElement;
+if (view === 'v2' || view.startsWith('v2-')) {
+  mountHeroV2Viewer(container, view);
+} else {
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -644,4 +648,5 @@ if (view.startsWith('cc0-')) {
 } else {
   renderer.render(scene, camera);
   document.title = `hero-${view}-ready`;
+}
 }

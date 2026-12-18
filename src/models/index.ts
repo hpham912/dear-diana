@@ -5,6 +5,7 @@ export { ball, box, cone, cylinder, limb, plate, spike, taperedBox, torus, group
 
 export { createHero, type HeroRig } from './characters/hero';
 export { createCc0HeroRig } from './characters/cc0-base';
+export { createHeroV2, type HeroV2ShowcasePose } from './characters/hero-v2';
 
 export {
   createKatanaPlain,
