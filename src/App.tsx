@@ -132,6 +132,16 @@ export default function App() {
     useState<Partial<Record<EquipmentSlot, string>>>(STARTING_GEAR);
   const [activeSlot, setActiveSlot] = useState<SaveSlotId>('slot1');
   const [autosaveNotice, setAutosaveNotice] = useState(false);
+  // CSS-rotated landscape fallback (iOS Safari has no orientation
+  // lock): 'rotated' turns the stage 90deg in portrait, 'portrait'
+  // dismisses the rotate prompt and plays upright. null = prompt.
+  const [landscapeFallback, setLandscapeFallback] = useState<'rotated' | 'portrait' | null>(null);
+  useEffect(() => {
+    if (!landscapeFallback) return;
+    // Stage size changed without a window resize; tell the engine.
+    const frame = window.requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    return () => window.cancelAnimationFrame(frame);
+  }, [landscapeFallback]);
   const playTimeBaseRef = useRef(0);
   const playSessionStartedRef = useRef<number | null>(null);
 
@@ -338,6 +348,9 @@ export default function App() {
 
   return (
     <div className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-black">
+     <div
+       className={`absolute inset-0${landscapeFallback === 'rotated' ? ' forced-landscape-stage' : ''}`}
+     >
       <div ref={containerRef} className="absolute inset-0" />
       {screen === 'playing' && !engineState?.intro && (
         <Hud
@@ -352,6 +365,7 @@ export default function App() {
           onResolveEventChoice={handleResolveEventChoice}
           onInteract={() => engineRef.current?.interact()}
           onDialogueAction={(actionId) => engineRef.current?.resolveDialogueAction(actionId)}
+          stageRotated={landscapeFallback === 'rotated'}
           onTouchMove={(screenX, screenY) => engineRef.current?.setTouchMove(screenX, screenY)}
           onAttackStart={() => engineRef.current?.touchAttackStart()}
           onAttackEnd={() => engineRef.current?.touchAttackEnd()}
@@ -413,7 +427,14 @@ export default function App() {
           }
         />
       )}
-      <RotateDeviceOverlay enabled={settings.landscapeLock} />
+     </div>
+      {landscapeFallback === null && (
+        <RotateDeviceOverlay
+          enabled={settings.landscapeLock}
+          onPlayLandscape={() => setLandscapeFallback('rotated')}
+          onPlayPortrait={() => setLandscapeFallback('portrait')}
+        />
+      )}
     </div>
   );
 }

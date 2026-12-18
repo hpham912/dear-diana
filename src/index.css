@@ -101,3 +101,20 @@ canvas {
   background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.28), transparent);
   animation: legendary-shine-sweep 2.8s ease-in-out infinite;
 }
+
+/* CSS-rotated landscape stage: iOS Safari cannot lock orientation,
+   so "Play in landscape" rotates the whole stage 90deg in portrait
+   and the player turns the phone sideways to match. Drops away
+   automatically once the device is physically landscape. */
+@media (orientation: portrait) and (max-width: 900px) {
+  .forced-landscape-stage {
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    width: 100dvh;
+    height: 100dvw;
+    transform: translate(-50%, -50%) rotate(90deg);
+    transform-origin: center;
+  }
+}

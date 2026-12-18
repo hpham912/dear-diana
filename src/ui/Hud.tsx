@@ -28,6 +28,7 @@ interface HudProps {
   onResolveEventChoice: (choiceId: string) => void;
   onInteract: () => void;
   onDialogueAction: (actionId: string) => void;
+  stageRotated?: boolean;
   onTouchMove: (screenX: number, screenY: number) => void;
   onAttackStart: () => void;
   onAttackEnd: () => void;
@@ -77,6 +78,7 @@ export function Hud({
   onResolveEventChoice,
   onInteract,
   onDialogueAction,
+  stageRotated = false,
   onTouchMove,
   onAttackStart,
   onAttackEnd,
@@ -141,8 +143,17 @@ export function Hud({
     const bounds = event.currentTarget.getBoundingClientRect();
     const centerX = bounds.left + bounds.width / 2;
     const centerY = bounds.top + bounds.height / 2;
-    const rawX = (event.clientX - centerX) / (bounds.width / 2);
-    const rawY = (event.clientY - centerY) / (bounds.height / 2);
+    // CSS-rotated stage (portrait phone, landscape game): screen
+    // axes map to stage axes as localX = screenY, localY = -screenX,
+    // and the bounding rect's width/height are swapped visually.
+    const screenDeltaX = event.clientX - centerX;
+    const screenDeltaY = event.clientY - centerY;
+    const rawX = stageRotated
+      ? screenDeltaY / (bounds.height / 2)
+      : screenDeltaX / (bounds.width / 2);
+    const rawY = stageRotated
+      ? -screenDeltaX / (bounds.width / 2)
+      : screenDeltaY / (bounds.height / 2);
     const magnitude = Math.hypot(rawX, rawY);
     const clampedScale = magnitude > 1 ? 1 / magnitude : 1;
     const moveX = rawX * clampedScale;

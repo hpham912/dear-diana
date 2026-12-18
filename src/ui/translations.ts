@@ -78,6 +78,8 @@ export const COPY = {
   rotateBody: 'Dear Diana is played in landscape, so the valley and the road ahead stay in view.',
   rotateBodyVi: 'Hãy xoay ngang điện thoại để chơi Dear Diana.',
   rotateButton: 'Play in landscape',
+  rotatePortraitButton: 'Continue in portrait',
+  rotateHint: 'Then turn your phone sideways — the game rotates to fit.',
   // Intro cinematic — wife narration (locked opening script + backstory).
   introSkip: 'Skip',
   introTitle: 'DEAR DIANA',
